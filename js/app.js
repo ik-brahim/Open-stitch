@@ -475,7 +475,58 @@
     return (state.name || 'design').replace(/[^A-Za-z0-9 _.-]+/g, '').trim().replace(/\s+/g, '_') || 'design';
   }
 
+  // Inside a claude.ai artifact the page cannot start downloads itself: it asks
+  // the host through the `downloads` capability, which does not accept .dst,
+  // so a DST file is handed over inside a .zip there.
+  var ALLOWED_HOST_EXT = /\.(png|json|zip|txt|csv|svg|pdf)$/i;
   function download(blob, name) {
+    var host = window.claude && typeof window.claude.use === 'function' ? window.claude.use('downloads') : null;
+    if (!host) return plainDownload(blob, name);
+    host.then(function (dl) {
+      if (!dl) return plainDownload(blob, name);
+      var p = ALLOWED_HOST_EXT.test(name)
+        ? Promise.resolve({ blob: blob, name: name })
+        : blob.arrayBuffer().then(function (buf) {
+          return { blob: zipStore(name, new Uint8Array(buf)), name: name.replace(/\.[^.]+$/, '') + '.zip' };
+        });
+      return p.then(function (f) {
+        return dl.save({ filename: f.name, data: f.blob }).then(function () {
+          if (f.name !== name) toast('Saved ' + f.name + ' — unzip it to get ' + name + '.');
+        });
+      });
+    }).catch(function (err) {
+      if (err && err.code === 'declined') return;
+      toast('Could not save the file' + (err && err.message ? ': ' + err.message : '.'));
+    });
+  }
+
+  // Minimal ZIP (stored, no compression) holding one file.
+  function zipStore(name, data) {
+    var crcTable = zipStore.t || (zipStore.t = (function () {
+      var t = new Uint32Array(256);
+      for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+      return t;
+    })());
+    var crc = 0xFFFFFFFF;
+    for (var i = 0; i < data.length; i++) crc = crcTable[(crc ^ data[i]) & 0xFF] ^ (crc >>> 8);
+    crc = (crc ^ 0xFFFFFFFF) >>> 0;
+    var fname = new TextEncoder().encode(name);
+    var local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true);
+    local.setUint32(14, crc, true); local.setUint32(18, data.length, true); local.setUint32(22, data.length, true);
+    local.setUint16(26, fname.length, true);
+    var central = new DataView(new ArrayBuffer(46));
+    central.setUint32(0, 0x02014b50, true); central.setUint16(4, 20, true); central.setUint16(6, 20, true);
+    central.setUint32(16, crc, true); central.setUint32(20, data.length, true); central.setUint32(24, data.length, true);
+    central.setUint16(28, fname.length, true);
+    var centralOffset = 30 + fname.length + data.length;
+    var end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, 1, true); end.setUint16(10, 1, true);
+    end.setUint32(12, 46 + fname.length, true); end.setUint32(16, centralOffset, true);
+    return new Blob([local, fname, data, central, fname, end], { type: 'application/zip' });
+  }
+
+  function plainDownload(blob, name) {
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = name;
@@ -491,7 +542,7 @@
     if (!s.stitches) { toast('The design is empty — paint some squares first.'); return; }
     var bytes = OS.dst.encode(ui.result.cmds, { label: state.name || 'OpenStitch' });
     download(new Blob([bytes], { type: 'application/octet-stream' }), fileBase() + '.DST');
-    toast('Saved ' + fileBase() + '.DST — ' + s.stitches.toLocaleString() + ' stitches.');
+    if (!window.claude) toast('Saved ' + fileBase() + '.DST — ' + s.stitches.toLocaleString() + ' stitches.');
   });
 
   $('downloadPng').addEventListener('click', function () {
