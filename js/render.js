@@ -31,6 +31,7 @@
         b.minY = Math.min(b.minY, c.y); b.maxY = Math.max(b.maxY, c.y);
       }
     }
+    if (opts.view) b = opts.view;
     if (!b) b = { minX: 0, maxX: 10, minY: 0, maxY: 10 };
     var dw = Math.max(1, b.maxX - b.minX), dh = Math.max(1, b.maxY - b.minY);
     var pad = 12;
@@ -116,13 +117,15 @@
       ctx.restore();
     }
 
+    if (opts.overlay) opts.overlay(ctx, X, Y, scale);
+
     if (last && limit !== Infinity) {
       ctx.fillStyle = '#e11';
       ctx.beginPath();
       ctx.arc(last[0], last[1], 4, 0, Math.PI * 2);
       ctx.fill();
     }
-    return { scale: scale };
+    return { scale: scale, ox: ox, oy: oy };
   }
 
   root.OpenStitch = root.OpenStitch || {};

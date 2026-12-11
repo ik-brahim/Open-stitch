@@ -276,7 +276,7 @@
     if (O.enabled) {
       var mg = Math.max(0, +O.margin || 0);
       var rect = [[minX - mg, minY - mg], [maxX + mg, minY - mg], [maxX + mg, maxY + mg], [minX - mg, maxY + mg], [minX - mg, minY - mg]];
-      blocks.push({ thread: O.thread, label: 'Placement outline', paths: [runPoints(rect, runLen)] });
+      blocks.push({ thread: O.thread, label: 'Placement outline', stop: true, paths: [runPoints(rect, runLen)] });
     }
 
     var threadOrder = Object.keys(byThread).map(Number).sort(function (a, b) { return a - b; });
@@ -288,7 +288,24 @@
       blocks.push({ thread: t, label: (p.threads[t] && p.threads[t].name) || ('Thread ' + (t + 1)), paths: paths });
     });
 
-    // emit commands
+    var cmds = emit(blocks, S);
+
+    return {
+      cmds: cmds,
+      blocks: blocks.map(function (b) { return { thread: b.thread, label: b.label }; }),
+      grid: g
+    };
+  }
+
+  /*
+   * Turn blocks [{thread, paths}] into commands. A colour change is inserted
+   * where the thread changes, and after a block marked `stop` (placement lines). Between paths: a jump, plus tie-off, trim
+   * and tie-in when the gap is longer than stitch.trimOver.
+   */
+  function emit(blocks, S) {
+    S = S || {};
+    var trimOver = Math.max(0, S.trimOver == null ? 3 : +S.trimOver);
+    var tie = S.tie !== false;
     var cmds = [];
     var TIE = 0.6;
     function st(pt) { cmds.push({ t: 'stitch', x: pt[0], y: pt[1] }); }
@@ -302,11 +319,19 @@
       var pe = path[path.length - 1], u = toward(pe, path[path.length - 2], TIE);
       st(u); st(pe);
     }
-
-    blocks.forEach(function (blk, bi) {
-      if (bi > 0) cmds.push({ t: 'color' });
-      var cur = null, prevPath = null;
-      blk.paths.forEach(function (path) {
+    var cur = null, prevPath = null, prevThread = null, prevStop = false, started = false;
+    blocks.forEach(function (blk) {
+      var paths = blk.paths.filter(function (pp) { return pp && pp.length > 1; });
+      if (!paths.length) return;
+      if (started && (blk.thread !== prevThread || prevStop)) {
+        if (prevPath) { tieOff(prevPath); cmds.push({ t: 'trim' }); }
+        cmds.push({ t: 'color' });
+        cur = null; prevPath = null;
+      }
+      started = true;
+      prevThread = blk.thread;
+      prevStop = !!blk.stop;
+      paths.forEach(function (path) {
         var start = path[0];
         if (!cur) {
           cmds.push({ t: 'jump', x: start[0], y: start[1] });
@@ -326,15 +351,10 @@
         cur = path[path.length - 1];
         prevPath = path;
       });
-      if (prevPath) { tieOff(prevPath); cmds.push({ t: 'trim' }); }
     });
+    if (prevPath) { tieOff(prevPath); cmds.push({ t: 'trim' }); }
     cmds.push({ t: 'end' });
-
-    return {
-      cmds: cmds,
-      blocks: blocks.map(function (b) { return { thread: b.thread, label: b.label }; }),
-      grid: g
-    };
+    return cmds;
   }
 
   function toward(a, b, len) {
@@ -344,5 +364,5 @@
   }
 
   root.OpenStitch = root.OpenStitch || {};
-  root.OpenStitch.generator = { defaults: defaults, generate: generate, buildGrid: buildGrid, EMPTY: EMPTY };
+  root.OpenStitch.generator = { defaults: defaults, generate: generate, emit: emit, runPoints: runPoints, buildGrid: buildGrid, EMPTY: EMPTY };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -5,7 +5,7 @@
 'use strict';
 var fs = require('fs');
 var path = require('path');
-['motifs', 'dst', 'generator'].forEach(function (f) { require(path.join(__dirname, '..', 'js', f + '.js')); });
+['motifs', 'dst', 'generator', 'geometry', 'fills', 'shapes'].forEach(function (f) { require(path.join(__dirname, '..', 'js', f + '.js')); });
 var OS = globalThis.OpenStitch;
 
 var failed = 0, passed = 0;
@@ -86,6 +86,90 @@ test('colour cycling recolours repeats', function () {
   var seen = {};
   for (var i = 0; i < g.cells.length; i++) if (g.cells[i] >= 0) seen[g.cells[i]] = 1;
   assert(seen[0] && seen[1] && seen[2], 'expected threads 0,1,2 in grid');
+});
+
+
+/* ---------- version 2: shapes ---------- */
+
+function shapeProject(elements) {
+  var p = OS.generator.defaults();
+  p.shapes = OS.shapes.defaults();
+  if (elements) p.shapes.elements = elements;
+  p.outline.enabled = false;
+  return p;
+}
+function stitchSegments(cmds) {
+  var out = [], prev = null;
+  cmds.forEach(function (c) {
+    if (c.t === 'stitch') { if (prev) out.push([prev, [c.x, c.y]]); prev = [c.x, c.y]; }
+    else if (c.t === 'jump') prev = [c.x, c.y];
+    else if (c.t === 'trim' || c.t === 'color') prev = null;
+  });
+  return out;
+}
+
+test('every shape kind and stitch type produces stitches', function () {
+  Object.keys(OS.shapes.KINDS).forEach(function (k) {
+    OS.shapes.KINDS[k].stitches.forEach(function (st) {
+      var r = OS.shapes.generate(shapeProject([OS.shapes.makeElement(k, { stitch: st })]));
+      var s = OS.dst.stats(r.cmds);
+      assert(s.stitches > 10, k + '/' + st + ' made only ' + s.stitches + ' stitches');
+    });
+  });
+});
+
+test('default shapes: no stitch longer than 12 mm', function () {
+  Object.keys(OS.shapes.KINDS).forEach(function (k) {
+    OS.shapes.KINDS[k].stitches.forEach(function (st) {
+      var r = OS.shapes.generate(shapeProject([OS.shapes.makeElement(k, { stitch: st, outline: 'satin' })]));
+      stitchSegments(r.cmds).forEach(function (sg) {
+        var L = Math.hypot(sg[1][0] - sg[0][0], sg[1][1] - sg[0][1]);
+        assert(L <= 12, k + '/' + st + ': stitch of ' + L.toFixed(1) + ' mm');
+      });
+    });
+  });
+});
+
+test('fill stitches stay inside the shape', function () {
+  var el = OS.shapes.makeElement('heart', { stitch: 'tatami', x: 5, y: -3, rot: 20, size: 30, width: 28 });
+  var g = OS.shapes.worldGeom(el);
+  var paths = OS.fills.tatami(g.rings, { angle: 30, underlay: false });
+  var outside = 0, total = 0;
+  paths.forEach(function (pp) { pp.forEach(function (p) {
+    total++;
+    if (!OS.geometry.inside(p, g.rings) && OS.geometry.distToPolyline(p, g.rings[0].concat([g.rings[0][0]])) > 0.2) outside++;
+  }); });
+  assert(total > 100 && outside === 0, outside + ' of ' + total + ' points outside');
+});
+
+test('ring fill leaves the hole empty', function () {
+  var el = OS.shapes.makeElement('ring', { stitch: 'tatami', size: 30, width: 6 });
+  var paths = OS.fills.tatami(OS.shapes.worldGeom(el).rings, { underlay: false });
+  paths.forEach(function (pp) { pp.forEach(function (p) {
+    assert(Math.hypot(p[0], p[1]) > 15 - 6 - 0.3, 'point in hole at ' + p);
+  }); });
+});
+
+test('radial repeat makes the right number of copies', function () {
+  var el = OS.shapes.makeElement('petal', { x: 6, repeat: { type: 'radial', count: 7 } });
+  var r = OS.shapes.generate(shapeProject([el]));
+  assert(r.hits.length === 7, 'hits ' + r.hits.length);
+  assert(OS.shapes.hitTest(r.hits, [15, 0]) === 0, 'petal not hit');
+  assert(OS.shapes.hitTest(r.hits, [60, 60]) === -1, 'empty space hit');
+});
+
+test('same-thread shapes share one colour block', function () {
+  var a = OS.shapes.makeElement('circle', { thread: 1, x: -20 }), b = OS.shapes.makeElement('star', { thread: 1, x: 20 });
+  var r = OS.shapes.generate(shapeProject([a, b]));
+  assert(r.blocks.length === 1, 'blocks ' + r.blocks.length);
+  assert(r.cmds.filter(function (c) { return c.t === 'color'; }).length === 0, 'unexpected colour change');
+});
+
+test('example flower exports and reads back', function () {
+  var r = OS.shapes.generate(shapeProject());
+  var d = OS.dst.decode(OS.dst.encode(r.cmds, { label: 'flower' }));
+  var s = OS.dst.stats(d.cmds);
+  assert(s.stitches > 1000 && s.colors === r.blocks.length, s.stitches + ' stitches, ' + s.colors + ' colours');
 });
 
 // Optional: decode real DST files given on the command line.

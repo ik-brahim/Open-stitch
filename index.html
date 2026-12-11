@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Open Stitch — cross-stitch border generator</title>
-  <meta name="claude:search" content="A cross-stitch embroidery border generator that exports Tajima DST machine files. Paint a motif on a grid, repeat it along a band with colour changes and frames, preview the stitch-out, and download the DST. Also opens DST files to preview them.">
+  <title>Open Stitch — embroidery design generator</title>
+  <meta name="claude:search" content="An embroidery design generator that exports Tajima DST machine files. Make cross-stitch borders from a painted grid motif, or compose free shapes such as leaves, petals, flowers, curves and spirals sewn in satin and fill stitches, then preview the stitch-out and download the DST. Also opens DST files to preview them.">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -13,7 +13,7 @@
       <span class="logo" aria-hidden="true">✕</span>
       <div>
         <h1>Open Stitch</h1>
-        <p>Cross-stitch borders → Tajima DST</p>
+        <p>Embroidery designs → Tajima DST</p>
       </div>
     </div>
     <label class="btn ghost small" title="Open a DST file to view it">
@@ -21,6 +21,11 @@
       <input type="file" id="openDst" accept=".dst,.DST" hidden>
     </label>
   </header>
+
+  <nav class="modes" role="tablist" aria-label="Design type">
+    <button data-set-mode="border" role="tab">Cross-stitch border</button>
+    <button data-set-mode="shapes" role="tab">Shapes</button>
+  </nav>
 
   <main class="layout">
     <!-- Preview -->
@@ -39,6 +44,7 @@
           <button class="btn small" id="playBtn" aria-label="Play stitch-out">▶</button>
           <input type="range" id="simRange" min="0" max="1000" value="1000" aria-label="Stitch-out progress">
           <label class="check"><input type="checkbox" id="showJumps"> Jumps</label>
+          <button class="btn small ghost" id="zoomHoop" data-mode="shapes">Show whole hoop</button>
         </div>
         <div class="blocks" id="blocks"></div>
       </div>
@@ -47,8 +53,29 @@
     <!-- Controls -->
     <section class="controls">
 
-      <details class="card" open>
-        <summary>1 · Motif</summary>
+      <!-- Shapes mode -->
+      <div class="card" data-mode="shapes">
+        <div class="card-title">Add a shape</div>
+        <div class="row tight wrap" id="addShapes"></div>
+      </div>
+
+      <div class="card" data-mode="shapes">
+        <div class="card-title">Selected shape</div>
+        <div id="shapeProps"></div>
+      </div>
+
+      <details class="card" data-mode="shapes" open>
+        <summary>Layers (sewing order)</summary>
+        <div class="layer-list" id="layerList"></div>
+        <div class="row">
+          <button class="btn small" id="sortByColour">Group by thread</button>
+          <button class="btn small ghost" id="loadExample">Load flower example</button>
+        </div>
+      </details>
+
+      <!-- Border mode -->
+      <details class="card" data-mode="border" open>
+        <summary>Motif</summary>
         <div class="row">
           <label class="field grow">Start from
             <select id="presetSel"></select>
@@ -74,8 +101,8 @@
         </div>
       </details>
 
-      <details class="card" open>
-        <summary>2 · Layout</summary>
+      <details class="card" data-mode="border" open>
+        <summary>Layout</summary>
         <div class="row">
           <label class="field">Cross size (mm) <input type="number" id="cell" min="1" max="8" step="0.1"></label>
           <label class="field">Repeats <input type="number" id="repeats" min="1" max="200"></label>
@@ -93,8 +120,8 @@
       </details>
 
       <details class="card">
-        <summary>3 · Frame &amp; outline</summary>
-        <div class="row">
+        <summary><span data-mode="border">Frame &amp; outline</span><span data-mode="shapes">Placement outline</span></summary>
+        <div class="row" data-mode="border">
           <label class="field grow">Top &amp; bottom frame
             <select id="frameType">
               <option value="none">None</option>
@@ -115,18 +142,26 @@
       </details>
 
       <details class="card">
-        <summary>4 · Threads</summary>
+        <summary>Threads</summary>
         <div id="threadList" class="thread-list"></div>
         <button class="btn small" id="addThread">+ Add thread</button>
       </details>
 
       <details class="card">
-        <summary>5 · Stitch settings</summary>
+        <summary>Stitch settings</summary>
         <div class="row">
           <label class="field">Trim jumps over (mm) <input type="number" id="trimOver" min="0" max="50" step="0.5"></label>
           <label class="field">Running stitch (mm) <input type="number" id="runLength" min="1" max="6" step="0.1"></label>
         </div>
         <label class="check"><input type="checkbox" id="tie"> Tie-in / tie-off stitches</label>
+        <div data-mode="shapes">
+          <div class="row">
+            <label class="field">Satin density (mm) <input type="number" id="density" min="0.25" max="1.2" step="0.05"></label>
+            <label class="field">Fill row spacing (mm) <input type="number" id="tatamiSpacing" min="0.3" max="1.5" step="0.05"></label>
+            <label class="field">Fill stitch length (mm) <input type="number" id="tatamiLength" min="1.5" max="7" step="0.1"></label>
+          </div>
+          <label class="check"><input type="checkbox" id="underlay"> Underlay stitches</label>
+        </div>
         <div class="row">
           <label class="field grow">Hoop check
             <select id="hoop">
@@ -166,7 +201,11 @@
   <script src="js/motifs.js"></script>
   <script src="js/dst.js"></script>
   <script src="js/generator.js"></script>
+  <script src="js/geometry.js"></script>
+  <script src="js/fills.js"></script>
+  <script src="js/shapes.js"></script>
   <script src="js/render.js"></script>
+  <script src="js/shape-editor.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

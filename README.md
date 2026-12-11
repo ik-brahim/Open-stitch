@@ -1,10 +1,27 @@
 # Open Stitch
 
-A free, in-browser generator for **cross-stitch embroidery borders**, exporting **Tajima DST** files for embroidery machines.
+A free, in-browser generator for **embroidery designs**, exporting **Tajima DST** files for embroidery machines. It has two modes:
 
-Design a motif on a grid, repeat it along a band, pick thread colours, and download a `.DST` file. Everything runs locally in the browser: no server, no account, no install.
+- **Cross-stitch border**: design a motif on a grid and repeat it along a band.
+- **Shapes**: compose leaves, petals, flowers, curves and scrolls sewn in satin and fill stitches.
 
-## Features
+Everything runs locally in the browser: no server, no account, no install.
+
+## Shapes mode (version 2)
+
+- **Shape kinds**: leaf, petal, drop, circle/ellipse, heart, star, ring, spiral and a free curve with draggable control points.
+- **Stitch types**:
+  - **Satin**: a column that follows the shape's spine, with tapering, pull compensation and centre underlay.
+  - **Split satin**: a slanted "fishbone" satin from the midrib out, which leaves a vein. Good for leaves and petals.
+  - **Fill (tatami)**: scan-line rows with a brick-staggered stitch pattern, any stitch angle, holes supported, and a perpendicular underlay.
+  - **Satin fill** for areas; rows longer than 9 mm are split automatically.
+  - **Running** and **triple** lines, and **outline only**.
+- **Outlines** on any closed shape: running, triple or a satin border, in their own thread.
+- **Repeats**: around the centre (petals of a flower), mirrored left/right (symmetric necklines) or in a row.
+- **Editing**: tap a shape in the preview to select it, drag to move it, and set the size, width, bend, rotation, points, turns and stitch angle. Layers set the sewing order, and *Group by thread* reduces colour changes.
+- Shapes of the same thread that follow each other share one colour block. Jumps longer than the trim setting get tie-off, trim and tie-in.
+
+## Cross-stitch border mode
 
 - **Motif editor**: paint squares on a grid with mirror symmetry, flood fill, flip and resize. Works with touch.
 - **Starter motifs**: 8-point star, diamond, triangles, Greek key, snowflake flower, Berber cross, hooks.
@@ -42,7 +59,11 @@ node tests/run.js path/to/*.dst      # also decode real DST files
 index.html          UI
 css/style.css       styles
 js/dst.js           Tajima DST encoder / decoder (no dependencies)
-js/generator.js     motif grid → stitch commands
+js/generator.js     motif grid → stitch commands; shared command emitter (trims, ties, colour changes)
+js/geometry.js      2D helpers: smoothing, sampling, transforms, hit tests
+js/fills.js         running, triple, satin column, split satin, tatami and satin fills
+js/shapes.js        shape kinds, repeats and the Shapes-mode generator
+js/shape-editor.js  Shapes-mode canvas editing, properties panel and layers
 js/motifs.js        starter motifs
 js/render.js        canvas preview
 js/app.js           UI logic
@@ -57,7 +78,8 @@ tests/run.js        tests (plain Node)
 
 ## Roadmap
 
-- Free shapes with satin and tatami fills (leaves, petals, curves)
+- Lettering
+- Importing SVG outlines as shapes
 - Splitting a design into hoop-sized parts
 - PES / EXP export
 

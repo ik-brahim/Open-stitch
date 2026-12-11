@@ -11,10 +11,17 @@
 
   var $ = function (id) { return document.getElementById(id); };
 
-  var state = load() || OS.generator.defaults();
+  var state = load() || fresh();
   var ui = { tool: 'paint', paintThread: 0, viewer: null, result: null, sim: null, playing: false };
 
   /* ---------- persistence ---------- */
+
+  function fresh() {
+    var d = OS.generator.defaults();
+    d.mode = 'border';
+    d.shapes = OS.shapes.defaults();
+    return d;
+  }
 
   function load() {
     try {
@@ -28,7 +35,7 @@
 
   // Merge a loaded project over defaults and repair anything out of range.
   function sanitize(p) {
-    var d = OS.generator.defaults();
+    var d = fresh();
     if (!p || typeof p !== 'object') return d;
     var out = {
       name: typeof p.name === 'string' ? p.name : d.name,
@@ -40,7 +47,9 @@
       frame: Object.assign({}, d.frame, p.frame || {}),
       outline: Object.assign({}, d.outline, p.outline || {}),
       stitch: Object.assign({}, d.stitch, p.stitch || {}),
-      hoop: p.hoop || d.hoop
+      hoop: p.hoop || d.hoop,
+      mode: p.mode === 'shapes' ? 'shapes' : 'border',
+      shapes: d.shapes
     };
     out.layout.cycle = Object.assign({}, d.layout.cycle, (p.layout && p.layout.cycle) || {});
     var n = out.threads.length;
@@ -50,6 +59,20 @@
     out.outline.thread = fix(out.outline.thread);
     out.layout.cycle.thread = fix(out.layout.cycle.thread);
     out.layout.cycle.seq = (out.layout.cycle.seq || []).filter(function (i) { return i >= 0 && i < n; });
+    if (p.shapes && Array.isArray(p.shapes.elements)) {
+      var sh = Object.assign({}, d.shapes, p.shapes);
+      sh.elements = p.shapes.elements.filter(function (el) { return el && OS.shapes.KINDS[el.kind]; }).map(function (el) {
+        var base = OS.shapes.makeElement(el.kind);
+        var m = Object.assign(base, el);
+        m.repeat = Object.assign({}, base.repeat, el.repeat || {});
+        ['x', 'y', 'rot', 'size', 'width', 'angle'].forEach(function (k) { m[k] = isFinite(+m[k]) ? +m[k] : base[k]; });
+        m.thread = fix(m.thread);
+        m.outlineThread = fix(m.outlineThread);
+        if (m.kind === 'curve' && !(Array.isArray(m.ctrl) && m.ctrl.length >= 2)) m.ctrl = base.ctrl;
+        return m;
+      });
+      out.shapes = sh;
+    }
     return out;
   }
 
@@ -63,7 +86,7 @@
 
   function regenerate() {
     try {
-      ui.result = OS.generator.generate(state);
+      ui.result = isShapes() ? OS.shapes.generate(state) : OS.generator.generate(state);
     } catch (e) {
       console.error(e);
       ui.result = { cmds: [{ t: 'end' }], blocks: [] };
@@ -92,13 +115,40 @@
     var c = current();
     var sim = $('simRange');
     var limit = +sim.value >= +sim.max ? null : +sim.value;
-    OS.render.draw($('preview'), c.cmds, {
+    var shapes = isShapes() && !ui.viewer;
+    ui.transform = OS.render.draw($('preview'), c.cmds, {
       colorFor: c.colorFor,
       limit: limit,
       showJumps: $('showJumps').checked,
-      maxHeight: Math.max(180, Math.min(window.innerHeight * 0.5, 520))
+      view: shapes ? OS.shapeEditor.view() : null,
+      overlay: shapes ? OS.shapeEditor.overlay : null,
+      maxHeight: shapes ? Math.max(260, Math.min(window.innerHeight * (window.innerWidth < 700 ? 0.48 : 0.62), 640)) : Math.max(180, Math.min(window.innerHeight * 0.5, 520))
     });
   }
+
+  function isShapes() { return state.mode === 'shapes'; }
+
+  /* ---------- modes ---------- */
+
+  function applyMode() {
+    document.body.classList.toggle('mode-shapes', isShapes());
+    document.body.classList.toggle('mode-border', !isShapes());
+    document.querySelectorAll('.modes [data-set-mode]').forEach(function (b) {
+      var on = b.dataset.setMode === state.mode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  }
+  document.querySelectorAll('.modes [data-set-mode]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (state.mode === b.dataset.setMode) return;
+      state.mode = b.dataset.setMode;
+      closeViewer();
+      applyMode();
+      OS.shapeEditor.refresh();
+      regenerate(); save();
+    });
+  });
 
   function showStats(s, blocks) {
     var minutes = s.stitches / 700;
@@ -321,6 +371,7 @@
       if (del) del.addEventListener('click', function () { removeThread(i); });
     });
     $('addThread').disabled = state.threads.length >= MAX_THREADS;
+    if (OS.shapeEditor && editorReady) OS.shapeEditor.refresh();
   }
 
   function removeThread(k) {
@@ -334,6 +385,8 @@
     state.outline.thread = keep(state.outline.thread);
     state.layout.cycle.thread = keep(state.layout.cycle.thread);
     state.layout.cycle.seq = state.layout.cycle.seq.map(remap).filter(function (v) { return v >= 0; });
+    state.shapes.elements.forEach(function (el) { el.thread = keep(el.thread); el.outlineThread = keep(el.outlineThread); });
+    OS.shapeEditor.refresh();
     renderThreadWidgets(); drawMotif(); changed();
   }
 
@@ -403,6 +456,10 @@
     num('runLength', function () { return state.stitch.runLength; }, function (v) { state.stitch.runLength = v; });
     chk('tie', function () { return state.stitch.tie; }, function (v) { state.stitch.tie = v; });
     sel('hoop', function () { return state.hoop; }, function (v) { state.hoop = v; });
+    num('density', function () { return state.shapes.density; }, function (v) { state.shapes.density = v; });
+    num('tatamiSpacing', function () { return state.shapes.tatamiSpacing; }, function (v) { state.shapes.tatamiSpacing = v; });
+    num('tatamiLength', function () { return state.shapes.tatamiLength; }, function (v) { state.shapes.tatamiLength = v; });
+    chk('underlay', function () { return state.shapes.underlay; }, function (v) { state.shapes.underlay = v; });
     $('motifW').value = state.motif.w;
     $('motifH').value = state.motif.h;
     syncCycleBox();
@@ -412,13 +469,18 @@
     // re-sync every input from state (after load / reset)
     var ids = { cell: state.layout.cell, repeats: state.layout.repeats, gap: state.layout.gap, frameGap: state.frame.gap,
       outlineMargin: state.outline.margin, trimOver: state.stitch.trimOver, runLength: state.stitch.runLength,
-      motifW: state.motif.w, motifH: state.motif.h, frameType: state.frame.type, hoop: state.hoop, designName: state.name };
+      motifW: state.motif.w, motifH: state.motif.h, frameType: state.frame.type, hoop: state.hoop, designName: state.name,
+      density: state.shapes.density, tatamiSpacing: state.shapes.tatamiSpacing, tatamiLength: state.shapes.tatamiLength };
     Object.keys(ids).forEach(function (k) { $(k).value = ids[k]; });
     $('mirrorAlt').checked = state.layout.mirrorAlternate;
     $('cycleOn').checked = state.layout.cycle.enabled;
     $('outlineOn').checked = state.outline.enabled;
     $('tie').checked = state.stitch.tie;
+    $('underlay').checked = state.shapes.underlay;
     syncCycleBox();
+    applyMode();
+    OS.shapeEditor.deselect();
+    OS.shapeEditor.refresh();
     renderThreadWidgets();
     drawMotif();
     regenerate();
@@ -629,8 +691,22 @@
   });
 
   /* ---------- start ---------- */
+  var editorReady = false;
+  OS.shapeEditor.init({
+    state: function () { return state; },
+    result: function () { return ui.viewer ? null : ui.result; },
+    transform: function () { return ui.transform || { scale: 1, ox: 0, oy: 0 }; },
+    isShapes: function () { return isShapes() && !ui.viewer; },
+    redraw: drawPreview,
+    regenerateNow: regenerate,
+    changed: changed,
+    toast: toast,
+    esc: escapeHtml
+  });
+  editorReady = true;
   fillPresets();
   bindForm();
+  applyMode();
   renderThreadWidgets();
   drawMotif();
   regenerate();
