@@ -39,7 +39,9 @@ and doesn't touch the tunnel when the route is already there.
    kinds of tunnel apart:
    - **Locally-managed** (a `config.yml` with `ingress:` rules).
    - **Dashboard-managed** (run with `--token`).
-2. **Starts the app**: `docker compose -p open-stitch up -d --build web`.
+2. **Starts the app** from a compose file of its own (`deploy/.state/compose.yaml`).
+   It **creates no Docker network**, so it works on servers where Docker has run
+   out of address pools.
    - It is published on **127.0.0.1:8088** only.
    - If cloudflared runs in Docker, the app joins cloudflared's network
      instead and publishes no port.
@@ -83,7 +85,7 @@ either token.
 ./deploy/deploy.sh --rollback        # tunnel back as before the last change
 ./deploy/deploy.sh --port 8090       # if 8088 is taken (also in deploy/deploy.env)
 ./deploy/deploy.sh --yes             # no questions (cron, CI)
-docker compose -p open-stitch down   # stop the app
+docker compose -p open-stitch -f deploy/.state/compose.yaml down   # stop the app
 ```
 
 Defaults can be set in `deploy/deploy.env` (copy `deploy/deploy.env.example`).
@@ -215,6 +217,7 @@ Any static file server works:
 | --- | --- |
 | Cloudflare error **1033** | The tunnel isn't running: `docker compose logs cloudflared`. The token may be wrong. |
 | **502 Bad Gateway** | With `deploy.sh`: `./deploy/deploy.sh --status`, and check that `curl http://127.0.0.1:8088/healthz` answers on the server. With the tunnel of its own: the service must be `http://web:8080`. |
+| `all predefined address pools have been fully subnetted` | Fixed: `deploy.sh` creates no Docker network. Update the checkout (`git pull`) and run it again. |
 | `deploy.sh` found the wrong cloudflared | Pass `--config`, `--service` or `--container`, or use `--mode manual`. |
 | Old version still showing | Reload once more, or use the "new version" bar. `/version.json` shows what the server has. |
 | `web` not healthy | `docker compose logs web`. |

@@ -56,7 +56,7 @@ esac
 echo "docker $*" >> "$STUB_DIR/calls"
 case "$1" in
   compose) [[ "$2" == version ]] && { echo "Docker Compose version v2.30.0"; exit 0; }
-           cp "$STUB_DIR/../repo/deploy/.state/compose.override.yaml" "$STUB_DIR/state/override.yaml" 2>/dev/null || true
+           cp "$STUB_DIR/../repo/deploy/.state/compose.yaml" "$STUB_DIR/state/compose.yaml" 2>/dev/null || true
            exit 0 ;;
   ps) if [[ " $* " == *" --filter "* ]]; then exit 0; fi
       [[ -f "$STUB_DIR/state/docker-tunnel" ]] && echo "tunnel-cf cloudflare/cloudflared:2025.11.1"; exit 0 ;;
@@ -156,12 +156,12 @@ def setup():
     return tmp, repo, stub
 
 
-def deploy(repo, stub, *args, env=None, stdin=None):
+def deploy(repo, stub, *args, env=None, stdin=None, pull=False):
     e = dict(os.environ, STUB_DIR=str(stub), PATH=f"{stub/'bin'}:{os.environ['PATH']}", HOME=str(stub))
     e.pop('CF_API_TOKEN', None)
     e['DEPLOY_SUDO'] = 'sudo'   # as a non-root user would run it, with the sudo stand-in
     e.update(env or {})
-    r = subprocess.run(['bash', str(repo / 'deploy' / 'deploy.sh'), '--no-pull', *args], env=e, cwd=repo,
+    r = subprocess.run(['bash', str(repo / 'deploy' / 'deploy.sh'), *([] if pull else ['--no-pull']), *args], env=e, cwd=repo,
                        capture_output=True, text=True, input=stdin, timeout=120)
     return r.returncode, r.stdout + r.stderr
 
@@ -185,8 +185,10 @@ def main():
     calls = (stub / 'calls').read_text()
     check('cloudflared tunnel route dns 6ff42ae2-765d-4adf-8112-31c55c1551ef stitch.unrealwire.com' in calls, 'DNS routed with cloudflared')
     check('up -d --build --remove-orphans web' in calls and 'profile' not in calls, 'only the web container is started (no second tunnel)')
-    ov = (repo / 'deploy' / '.state' / 'compose.override.yaml').read_text()
+    ov = (repo / 'deploy' / '.state' / 'compose.yaml').read_text()
     check('"127.0.0.1:8088:8080"' in ov, 'app published on 127.0.0.1 only', ov)
+    check('network_mode: bridge' in ov and '\nnetworks:' not in ov, "creates no Docker network (uses Docker's default bridge)", ov)
+    check('-f ' + str(repo / 'deploy' / '.state' / 'compose.yaml') in calls and 'compose.yaml -f' not in calls, "uses its own compose file, not the project's", calls)
     check('api.unrealwire.com still answers' in out, 'other hostnames checked after the change', out)
     check('sudo systemctl restart cloudflared.service' in calls, 'restart goes through sudo when not root')
     check('serves build 6.1.0-test' in out, 'public check finds the new build', out)
@@ -197,6 +199,24 @@ def main():
 
     code, out = deploy(repo, stub, '--rollback', '--yes')
     check(code == 0 and cfg.read_text() == CONFIG, 'rollback restores the original config', out)
+
+    print('update from git, then run the new script')
+    origin = tmp / 'origin.git'
+    git = lambda *a, cwd=repo: subprocess.run(['git', *a], cwd=cwd, check=True, capture_output=True, text=True).stdout
+    git('init', '-q', '-b', 'main'); git('add', '-A')
+    git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'base')
+    git('clone', '-q', '--bare', str(repo), str(origin), cwd=tmp)
+    git('remote', 'add', 'origin', str(origin))
+    work = tmp / 'work'
+    git('clone', '-q', str(origin), str(work), cwd=tmp)
+    script = work / 'deploy' / 'deploy.sh'
+    script.write_text(script.read_text().replace('step "Existing tunnel"\ndetect_tunnel', 'step "Existing tunnel"\necho "NEW SCRIPT RUNNING"\ndetect_tunnel'))
+    git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'new deploy script', cwd=work)
+    git('push', '-q', 'origin', 'main', cwd=work)
+    code, out = deploy(repo, stub, '--yes', pull=True)
+    check(code == 0 and 'NEW SCRIPT RUNNING' in out and out.count('==> Code') == 1, 'pulls the new code and runs its deploy script once', out)
+    check(git('log', '-1', '--format=%s') .strip() == 'new deploy script', 'checkout is on the new commit')
+    deploy(repo, stub, '--rollback', '--yes')
 
     print('another site breaks after the change')
     (stub / 'state' / 'break-on-restart').touch()
@@ -224,7 +244,7 @@ def main():
     check(code == 0, 'API deploy succeeds', out)
     check([r.get('hostname') for r in ing] == ['api.unrealwire.com', 'stitch.unrealwire.com', None], 'hostname added before the catch-all', json.dumps(ing))
     check(ing[1]['service'] == 'http://open-stitch-web:8080', 'cloudflared reaches the app over its Docker network', json.dumps(ing))
-    ov = (repo / 'deploy' / '.state' / 'compose.override.yaml').read_text()
+    ov = (repo / 'deploy' / '.state' / 'compose.yaml').read_text()
     check('name: proxy-net' in ov and 'external: true' in ov and 'ports' not in ov, 'app joins the tunnel network, publishes no port', ov)
     dns = FakeCloudflare.db['dns']
     check(len(dns) == 1 and dns[0]['content'] == f'{tunnel_id}.cfargotunnel.com' and dns[0]['proxied'], 'proxied CNAME created', json.dumps(dns))

@@ -71,3 +71,13 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/package.json)" = 404
           curl -fs -H 'Accept-Encoding: gzip' -o /dev/null -w '%{size_download}\n' "http://127.0.0.1:8080/js/app.js?v=$BUILD"
           docker logs web
+      - name: deploy.sh with real Docker (manual tunnel mode) creates no network
+        run: |
+          before=$(docker network ls -q | wc -l)
+          ./deploy/deploy.sh --mode manual --no-pull --yes --skip-public-check --port 8089
+          curl -fs http://127.0.0.1:8089/version.json
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' open-stitch-web)" = bridge
+          test "$(docker network ls -q | wc -l)" = "$before"
+          ./deploy/deploy.sh --mode manual --no-pull --yes --skip-public-check --port 8089   # second run: update in place
+          curl -fs http://127.0.0.1:8089/healthz
+          docker compose -p open-stitch -f deploy/.state/compose.yaml down

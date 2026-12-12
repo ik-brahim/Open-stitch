@@ -22,6 +22,7 @@
 #   --service NAME   systemd unit of cloudflared (TUNNEL_SERVICE; config mode)
 #   --container C    cloudflared Docker container (TUNNEL_CONTAINER)
 #   --force-dns      replace an existing DNS record for the hostname
+#   --skip-public-check  don't wait for the public address to answer
 #
 # Dashboard-managed tunnels (run with a token) are changed through the
 # Cloudflare API: set CF_API_TOKEN (Account › Cloudflare Tunnel › Edit and
@@ -41,7 +42,8 @@ MODE="${TUNNEL_MODE:-auto}"
 CONFIG="${TUNNEL_CONFIG:-}"
 SERVICE_UNIT="${TUNNEL_SERVICE:-}"
 CONTAINER="${TUNNEL_CONTAINER:-}"
-PULL=1 YES=0 DRY=0 ACTION=deploy FORCE_DNS=0
+PULL=1 YES=0 DRY=0 ACTION=deploy FORCE_DNS=0 PUBLIC_CHECK=1
+ARGS=("$@")
 
 # ---------------------------------------------------------------- output
 
@@ -69,11 +71,12 @@ while (( $# )); do
     --service) SERVICE_UNIT="$2"; shift ;;
     --container) CONTAINER="$2"; shift ;;
     --force-dns) FORCE_DNS=1 ;;
+    --skip-public-check) PUBLIC_CHECK=0 ;;
     -y|--yes) YES=1 ;;
     --dry-run) DRY=1 ;;
     --status) ACTION=status ;;
     --rollback) ACTION=rollback ;;
-    -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
   shift
@@ -87,7 +90,7 @@ done
 SUDO="${DEPLOY_SUDO-}"
 if [[ -z "${DEPLOY_SUDO+x}" ]] && (( EUID != 0 )) && command -v sudo >/dev/null; then SUDO="sudo"; fi
 TUNNEL_PY=(python3 "$ROOT/deploy/tunnel.py")
-COMPOSE=(docker compose -p "$PROJECT" -f "$ROOT/compose.yaml" -f "$STATE/compose.override.yaml")
+COMPOSE=(docker compose -p "$PROJECT" -f "$STATE/compose.yaml")
 
 need() { command -v "$1" >/dev/null || die "$1 is not installed"; }
 
@@ -338,28 +341,45 @@ rollback() {
       "${TUNNEL_PY[@]}" api-restore --account "$a" --tunnel "$b" --backup "$c" >/dev/null ;;
   esac
   rm -f "$STATE/last-tunnel-change"
-  ok "the tunnel is back as it was before the last deploy (the app container keeps running; stop it with: docker compose -p $PROJECT down)"
+  ok "the tunnel is back as it was before the last deploy (the app container keeps running; stop it with: docker compose -p $PROJECT -f deploy/.state/compose.yaml down)"
 }
 
 # ---------------------------------------------------------------- app container
 
-write_override() {
+# A compose file of its own for the web container. It creates no Docker
+# network: servers with many networks can run out of address pools
+# ("all predefined address pools have been fully subnetted"). The app uses
+# Docker's default bridge, or the network cloudflared is already on.
+write_compose() {
   {
     echo "# written by deploy/deploy.sh — do not edit"
+    echo "name: ${PROJECT}"
     echo "services:"
     echo "  web:"
+    echo "    build:"
+    echo "      context: \"${ROOT}\""
+    echo "      args:"
+    echo "        GIT_SHA: \"${GIT_SHA:-}\""
+    echo "    image: ${PROJECT}:latest"
     echo "    container_name: ${PROJECT}-web"
+    echo "    restart: unless-stopped"
+    echo "    read_only: true"
+    echo "    tmpfs: [/tmp]"
+    echo "    cap_drop: [ALL]"
+    echo "    security_opt: [\"no-new-privileges:true\"]"
     if [[ -n "$NETWORK" ]]; then
-      echo "    networks: [app, tunnel]"
+      echo "    networks: [tunnel]"
       echo "networks:"
       echo "  tunnel:"
       echo "    name: ${NETWORK}"
       echo "    external: true"
     else
+      echo "    network_mode: bridge"
       echo "    ports:"
       echo "      - \"${BIND}:${PORT}:8080\""
     fi
-  } > "$STATE/compose.override.yaml"
+  } > "$STATE/compose.yaml"
+  rm -f "$STATE/compose.override.yaml"
 }
 
 port_free() {
@@ -371,22 +391,27 @@ port_free() {
   fi
 }
 
-deploy_app() {
+# Bring the checkout up to date, then run the new copy of this script, so a
+# deploy always runs the deploy script of the code it deploys.
+update_code() {
   step "Code"
   cd "$ROOT"
-  if (( PULL )); then
-    [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "the checkout has local changes; commit or stash them, or use --no-pull"
-    run git fetch --quiet origin "$BRANCH"
-    run git checkout --quiet "$BRANCH"
-    run git merge --ff-only --quiet "origin/$BRANCH"
-  fi
+  [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "the checkout has local changes; commit or stash them, or use --no-pull"
+  run git fetch --quiet origin "$BRANCH"
+  run git checkout --quiet "$BRANCH"
+  run git merge --ff-only --quiet "origin/$BRANCH"
+  (( DRY )) && return 0
+  exec env DEPLOY_UPDATED=1 bash "$ROOT/deploy/deploy.sh" "${ARGS[@]}" --no-pull
+}
+
+deploy_app() {
+  step "App container"
+  cd "$ROOT"
   GIT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
   export GIT_SHA
   ok "deploying $(git log -1 --format='%h %s' 2>/dev/null || echo "$GIT_SHA")"
-
-  step "App container"
   [[ -n "$NETWORK" ]] || port_free
-  write_override
+  write_compose
   if (( DRY )); then
     printf '  [dry-run] %s up -d --build --remove-orphans web\n' "${COMPOSE[*]}"
     return
@@ -445,6 +470,7 @@ case "$ACTION" in
 esac
 
 (( DRY )) && printf '%sDry run: nothing will be changed.%s\n' "$Y" "$N"
+(( PULL )) && [[ -z "${DEPLOY_UPDATED:-}" ]] && update_code
 step "Existing tunnel"
 detect_tunnel
 describe_tunnel
@@ -483,5 +509,5 @@ EOF
     ;;
 esac
 
-verify_public
+(( PUBLIC_CHECK )) && verify_public
 printf '\n%sDone.%s Open Stitch: https://%s\n' "$G" "$N" "$HOSTNAME_PUBLIC"
