@@ -5,7 +5,7 @@
 'use strict';
 var fs = require('fs');
 var path = require('path');
-['motifs', 'dst', 'generator', 'geometry', 'fills', 'shapes'].forEach(function (f) { require(path.join(__dirname, '..', 'js', f + '.js')); });
+['motifs', 'dst', 'generator', 'geometry', 'fills', 'font', 'shapes', 'formats', 'svg-import', 'tools'].forEach(function (f) { require(path.join(__dirname, '..', 'js', f + '.js')); });
 var OS = globalThis.OpenStitch;
 
 var failed = 0, passed = 0;
@@ -170,6 +170,151 @@ test('example flower exports and reads back', function () {
   var d = OS.dst.decode(OS.dst.encode(r.cmds, { label: 'flower' }));
   var s = OS.dst.stats(d.cmds);
   assert(s.stitches > 1000 && s.colors === r.blocks.length, s.stitches + ' stitches, ' + s.colors + ' colours');
+});
+
+/* ---------- version 3: formats and engine ---------- */
+
+function realStitches(cmds) {
+  var out = [], px = null, py = null;
+  cmds.forEach(function (c) {
+    if (c.t === 'stitch' && !(c.x === px && c.y === py)) out.push(c);
+    if (c.t === 'stitch' || c.t === 'jump') { px = c.x; py = c.y; }
+  });
+  return out;
+}
+
+test('PES, EXP and JEF read back the same needle positions as DST', function () {
+  [false, true].forEach(function (shapes) {
+    var p = shapeProject();
+    var r = shapes ? OS.shapes.generate(p) : OS.generator.generate(p);
+    var colors = r.blocks.map(function (b) { return p.threads[b.thread].hex; });
+    var ref = realStitches(OS.dst.decode(OS.dst.encode(r.cmds)).cmds);
+    ['pes', 'exp', 'jef'].forEach(function (fmt) {
+      var back = OS.formats.read('x.' + fmt, OS.formats.write(fmt, r.cmds, colors, { label: 't' }));
+      var got = realStitches(back.cmds);
+      assert(got.length === ref.length, fmt + ': ' + got.length + ' vs ' + ref.length + ' stitches');
+      for (var i = 0; i < got.length; i++) {
+        assert(Math.abs(got[i].x - ref[i].x) <= 0.11 && Math.abs(got[i].y - ref[i].y) <= 0.11, fmt + ': stitch ' + i + ' moved');
+      }
+      assert(OS.dst.stats(back.cmds).colors === r.blocks.length, fmt + ': colour count');
+    });
+  });
+});
+
+test('trim jump count is configurable', function () {
+  var cmds = [{ t: 'jump', x: 0, y: 0 }, { t: 'stitch', x: 1, y: 0 }, { t: 'trim' }, { t: 'stitch', x: 2, y: 0 }, { t: 'end' }];
+  [1, 2, 3, 5].forEach(function (n) {
+    var d = OS.dst.decode(OS.dst.encode(cmds, { center: false, trimJumps: n }));
+    var jumps = d.cmds.filter(function (c) { return c.t === 'jump'; }).length;
+    assert(jumps === n + 1, n + ' trim jumps gave ' + (jumps - 1));
+    var last = d.cmds.filter(function (c) { return c.t === 'stitch'; }).pop();
+    assert(Math.abs(last.x - 2) < 0.01, 'trim moved the needle');
+  });
+});
+
+test('fills sew as one continuous path (hidden travel)', function () {
+  ['star', 'heart', 'circle', 'ring'].forEach(function (k) {
+    var g = OS.shapes.worldGeom(OS.shapes.makeElement(k, { size: 50, width: k === 'ring' ? 8 : 30, stitch: 'tatami' }));
+    var paths = OS.fills.tatami(g.rings, { angle: 30 });
+    assert(paths.length === 1, k + ' needs ' + paths.length + ' paths');
+  });
+});
+
+test('fill is left out under shapes sewn on top', function () {
+  var base = OS.shapes.makeElement('circle', { size: 60, width: 60, thread: 0 });
+  var top = OS.shapes.makeElement('circle', { size: 20, width: 20, thread: 1 });
+  var p = shapeProject([base, top]);
+  var r = OS.shapes.generate(p);
+  var first = [], block = 0;
+  r.cmds.forEach(function (c) { if (c.t === 'color') block++; else if (c.t === 'stitch' && block === 0) first.push(c); });
+  var inner = first.filter(function (c) { return Math.hypot(c.x, c.y) < 10 - 1.6; });
+  assert(inner.length === 0, inner.length + ' base stitches under the top shape');
+  p.shapes.cutUnder = false;
+  var r2 = OS.shapes.generate(p);
+  assert(OS.dst.stats(r2.cmds).stitches > OS.dst.stats(r.cmds).stitches, 'cut-under saved no stitches');
+});
+
+test('satin columns use short stitches on tight curves', function () {
+  var spine = [];
+  for (var i = 0; i <= 40; i++) { var a = Math.PI * i / 40; spine.push([6 * Math.cos(a), 6 * Math.sin(a)]); }
+  var long = OS.fills.satinColumn(spine, function () { return 5; }, { underlay: 'none', short: false })[0];
+  var short = OS.fills.satinColumn(spine, function () { return 5; }, { underlay: 'none' })[0];
+  var r = function (p) { return Math.hypot(p[0], p[1]); };
+  var innerLong = long.filter(function (p) { return r(p) < 4; }).length, innerShort = short.filter(function (p) { return r(p) < 4; }).length;
+  assert(innerShort < innerLong, 'inner-edge points: ' + innerShort + ' vs ' + innerLong);
+});
+
+test('lettering: every glyph and accent lays out with strokes', function () {
+  var chars = Object.keys(OS.font.GLYPHS).filter(function (c) { return c !== ' '; }).join('') + 'éèêëàâçôùûîïÉÈÀÇ';
+  chars.split('').forEach(function (ch) {
+    assert(OS.font.supported(ch), ch + ' not supported');
+    var L = OS.font.layout(ch, { size: 10 });
+    var n = L.letters[0].strokes.reduce(function (a, s) { return a + s.length; }, 0);
+    assert(n >= 2, ch + ' has no strokes');
+  });
+  var line = OS.font.layout('Hello', { size: 10 });
+  assert(Math.abs(line.letters[0].strokes[0][0][0] + line.width / 2) < 0.01, 'text not centred');
+  var arc = OS.font.layout('ARC', { size: 10, arc: 40 });
+  assert(arc.letters[0].strokes[0][0][1] > 0, 'arched text should curve down at the ends');
+});
+
+test('lettering: satin text sews and stays near its letters', function () {
+  var el = OS.shapes.makeElement('text', { text: 'Abc é', size: 12, width: 1.4 });
+  var r = OS.shapes.generate(shapeProject([el]));
+  var s = OS.dst.stats(r.cmds);
+  assert(s.stitches > 200, 'only ' + s.stitches + ' stitches');
+  assert(s.height < 12 * 1.5 && s.height > 10, 'height ' + s.height);
+});
+
+test('SVG import turns fills into shapes and strokes into lines', function () {
+  var items = [
+    { subpaths: [[[0, 0], [100, 0], [100, 50], [0, 50], [0, 0]], [[20, 10], [40, 10], [40, 30], [20, 30], [20, 10]]], fill: '#ff0000', stroke: null, strokeWidth: 1 },
+    { subpaths: [[[0, 80], [50, 60], [100, 80]]], fill: null, stroke: '#0000ff', strokeWidth: 4 }
+  ];
+  var out = OS.svgImport.toElements(items, { width: 80, threads: [{ name: 'Red', hex: '#ee1111' }] });
+  assert(out.elements.length === 2, out.elements.length + ' elements');
+  assert(out.elements[0].kind === 'poly' && out.elements[0].pts.length === 2, 'fill with hole');
+  assert(out.elements[0].thread === 0, 'red should match the existing red thread');
+  assert(out.elements[1].kind === 'path' && out.elements[1].stitch === 'satin', 'thick stroke should be satin');
+  assert(out.threads.length === 2 && out.added === 1, 'blue thread added');
+  assert(Math.abs(out.elements[0].size - 80) < 0.5, 'scaled to 80 mm wide');
+  var r = OS.shapes.generate(shapeProject(out.elements));
+  assert(OS.dst.stats(r.cmds).stitches > 300, 'imported design sews');
+});
+
+test('machine test file: two colour stops, fits its size', function () {
+  var st = shapeProject();
+  [['standard', 160, 125], ['small', 95, 95]].forEach(function (c) {
+    var cal = OS.tools.calibration(st, c[0]);
+    var r = OS.shapes.generate(cal.project);
+    var s = OS.dst.stats(r.cmds);
+    assert(r.blocks.length === 2, c[0] + ': ' + r.blocks.length + ' colour stops');
+    assert(s.width <= c[1] && s.height <= c[2], c[0] + ': ' + s.width.toFixed(0) + ' x ' + s.height.toFixed(0) + ' mm');
+    assert(cal.legend.length >= 5, 'legend');
+  });
+});
+
+test('fabric presets hold valid settings', function () {
+  Object.keys(OS.tools.FABRICS).forEach(function (k) {
+    var f = OS.tools.FABRICS[k];
+    assert(f.density >= 0.3 && f.density <= 0.6 && f.tatamiSpacing >= 0.35 && f.pullComp >= 0 && f.pullComp <= 0.5, k);
+    assert(['none', 'center', 'zigzag', 'edge'].indexOf(f.underlayType) >= 0, k + ' underlay');
+  });
+});
+
+test('knockdown adds a first layer under the design', function () {
+  var p = shapeProject([OS.shapes.makeElement('circle', { size: 40, width: 40 })]);
+  var a = OS.dst.stats(OS.shapes.generate(p).cmds).stitches;
+  p.shapes.knockdown = true;
+  var r = OS.shapes.generate(p);
+  assert(OS.dst.stats(r.cmds).stitches > a + 50, 'no knockdown stitches');
+});
+
+test('stitch count per colour adds up', function () {
+  var r = OS.shapes.generate(shapeProject());
+  var per = OS.tools.stitchesPerBlock(r.cmds);
+  assert(per.length === r.blocks.length, per.length + ' vs ' + r.blocks.length);
+  assert(per.reduce(function (a, b) { return a + b; }, 0) === OS.dst.stats(r.cmds).stitches, 'sum');
 });
 
 // Optional: decode real DST files given on the command line.

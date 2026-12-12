@@ -166,3 +166,20 @@ h1 { font-size: 1.15rem; margin: 0; letter-spacing: 0.01em; }
 .layer i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.2); flex: none; }
 .layer .num { width: 18px; color: var(--muted); font-size: 0.8rem; }
 .layer .hint { margin: 0; }
+
+/* v3 */
+.top-actions { display: flex; gap: 6px; align-items: center; }
+.btn.icon { font-size: 1.15rem; padding: 4px 10px; }
+.canvas-wrap { position: relative; }
+.zoom-tools { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; }
+.zoom-tools .btn { background: rgba(255,255,255,0.92); min-width: 36px; }
+.legend { font-size: 0.85rem; color: var(--muted); padding-left: 20px; margin: 8px 0 10px; }
+.legend li { margin: 3px 0; }
+.thread-row .tcode { flex: 0 1 90px; }
+.layer .pick { width: 18px; height: 18px; accent-color: #1b6ef3; flex: none; }
+.layer.multi { border-color: #1b6ef3; background: #eef4ff; }
+.align-tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+#shapeProps .field textarea, #shapeProps .field input[type=text] {
+  font: inherit; font-size: 0.95rem; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; width: 100%;
+}
+@media (max-width: 600px) { .brand p { display: none; } }

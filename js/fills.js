@@ -27,8 +27,10 @@
    * in mm at t = 0..1. Options:
    *   density  distance between stitches along the spine (mm, default 0.4)
    *   comp     pull compensation added to each side (mm, default 0.15)
-   *   underlay sew a centre run first (default true for columns wider than 1.5 mm)
+   *   underlay 'center' (default), 'zigzag', 'edge' or 'none';
+   *            only used for columns wider than 1.5 mm
    *   slant    stitch slant as a fraction of the width (0 = straight across)
+   *   short    short stitches on the inside of tight curves (default true)
    * Returns one path.
    */
   function satinColumn(spine, width, o) {
@@ -38,20 +40,66 @@
     var maxW = 0;
     S.forEach(function (s) { maxW = Math.max(maxW, width(s.t)); });
     var shift = Math.round(((o.slant || 0) * maxW) / density);
-    var path = [], n = S.length;
-    // with underlay: walk the centre to the far end, then satin back over it
-    var underlay = o.underlay !== false && maxW > 1.5;
-    if (underlay) path = run(spine, 2);
+    var n = S.length;
+    var ulType = underlayType(o.underlay);
+    var underlay = ulType !== 'none' && maxW > 1.5;
+    var path = underlay ? columnUnderlay(spine, S, width, ulType) : [];
+    // with underlay we end at the far end of the column and satin back over it
+    var pts = [];
     for (var k = 0; k < n; k++) {
       var i = underlay ? n - 1 - k : k;
       var side = k % 2 === 0 ? 1 : -1;
       // slanted satin: one side is read a little further along the spine
       var s = S[Math.max(0, Math.min(n - 1, i + (side > 0 ? shift : -shift)))];
       var wt = Math.max(0, width(s.t));
-      var w = wt / 2 + (wt > 0.3 ? comp : 0);
-      path.push([s.p[0] + s.n[0] * w * side, s.p[1] + s.n[1] * w * side]);
+      pts.push({ s: s, side: side, half: wt / 2 + (wt > 0.3 ? comp : 0) });
     }
+    // Short stitches: on the inside of a curve the edge points crowd together.
+    // Where a point lands much closer than normal to the previous full-length
+    // point on the same side, pull it in towards the centre.
+    var lastFull = { 1: null, '-1': null };
+    var minGap = density * 1.4; // same-side points are normally 2 x density apart
+    pts.forEach(function (q) {
+      var full = edgePoint(q.s, q.half * q.side);
+      var prev = lastFull[q.side];
+      if (o.short !== false && prev && G.dist(prev, full) < minGap && q.half > 1) {
+        q.pt = edgePoint(q.s, q.half * 0.55 * q.side);
+      } else {
+        q.pt = full;
+        lastFull[q.side] = full;
+      }
+      path.push(q.pt);
+    });
     return [path];
+  }
+
+  function edgePoint(s, off) { return [s.p[0] + s.n[0] * off, s.p[1] + s.n[1] * off]; }
+
+  function underlayType(u) {
+    if (u === false || u === 'none') return 'none';
+    if (u === true || u == null) return 'center';
+    return u;
+  }
+
+  // Underlay for a satin column: always ends at the far end of the spine.
+  function columnUnderlay(spine, S, width, type) {
+    var n = S.length, out = [];
+    function inset(s, side, f) { return edgePoint(s, Math.max(0, width(s.t) / 2 - 0.4) * f * side); }
+    if (type === 'edge') {
+      // up one edge and back down the other, then up the centre
+      for (var a = 0; a < n; a += 5) out.push(inset(S[a], 1, 1));
+      for (var b = n - 1; b >= 0; b -= 5) out.push(inset(S[b], -1, 1));
+      return out.concat(run(spine, 2.5));
+    }
+    if (type === 'zigzag') {
+      // zig-zag from the start to the far end, every ~2 mm, inset 15 %
+      var step = Math.max(2, Math.round(2 / Math.max(0.1, G.dist(S[0].p, S[Math.min(1, n - 1)].p) || 0.4)));
+      out.push(S[0].p.slice());
+      for (var k = 0, side = 1; k < n; k += step, side = -side) out.push(inset(S[k], side, 0.85));
+      out.push(S[n - 1].p.slice());
+      return out;
+    }
+    return run(spine, 2);
   }
 
   /*
@@ -98,6 +146,8 @@
    *             intermediate penetrations in a staggered (brick) pattern
    *   extend    added to both ends of each row (pull compensation)
    *   inset     removed from both ends of each row (for underlay)
+   *   cut       rings of shapes sewn later on top: the fill is left out under
+   *             them, keeping `overlap` mm (default 1) under their edge
    * Returns paths; each path is a chain of rows sewn back and forth.
    */
   function scanFill(rings, o) {
@@ -105,7 +155,10 @@
     var ang = (o.angle || 0) * Math.PI / 180;
     var spacing = o.spacing || 0.45, L = o.stitchLen || 3.5;
     var extend = o.extend || 0, inset = o.inset || 0;
-    var R = rings.map(function (r) { return r.map(function (p) { return G.rotate(p, -ang); }); });
+    var rot = function (r) { return r.map(function (p) { return G.rotate(p, -ang); }); };
+    var R = rings.map(rot);
+    var covers = (o.cut || []).map(function (cr) { return cr.map(rot); });
+    var overlap = o.overlap == null ? 1 : o.overlap;
     var b = G.bounds(R);
     var rows = [];
     for (var y = b.minY + spacing / 2, r = 0; y < b.maxY; y += spacing, r++) {
@@ -117,11 +170,18 @@
         }
       });
       xs.sort(function (p, q) { return p - q; });
+      var spans = [];
+      for (var k = 0; k + 1 < xs.length; k += 2) spans.push([xs[k] - extend + inset, xs[k + 1] + extend - inset]);
+      covers.forEach(function (cv) {
+        crossings(cv, y).forEach(function (c) {
+          var c0 = c[0] + overlap, c1 = c[1] - overlap;
+          if (c1 > c0) spans = subtract(spans, c0, c1);
+        });
+      });
       var segs = [];
-      for (var k = 0; k + 1 < xs.length; k += 2) {
-        var x0 = xs[k] - extend + inset, x1 = xs[k + 1] + extend - inset;
-        if (x1 - x0 >= 0.3) segs.push({ r: r, y: y, x0: x0, x1: x1, used: false });
-      }
+      spans.forEach(function (sp) {
+        if (sp[1] - sp[0] >= 0.3) segs.push({ r: r, y: y, x0: sp[0], x1: sp[1], used: false });
+      });
       rows.push(segs);
     }
 
@@ -164,26 +224,168 @@
     return chains;
   }
 
+  // Inside intervals of a set of rings along the line y (even-odd).
+  function crossings(rings, y) {
+    var xs = [];
+    rings.forEach(function (ring) {
+      for (var i = 0; i < ring.length; i++) {
+        var a = ring[i], c = ring[(i + 1) % ring.length];
+        if ((a[1] <= y && c[1] > y) || (c[1] <= y && a[1] > y)) xs.push(a[0] + (y - a[1]) * (c[0] - a[0]) / (c[1] - a[1]));
+      }
+    });
+    xs.sort(function (p, q) { return p - q; });
+    var out = [];
+    for (var k = 0; k + 1 < xs.length; k += 2) out.push([xs[k], xs[k + 1]]);
+    return out;
+  }
+
+  function subtract(spans, c0, c1) {
+    var out = [];
+    spans.forEach(function (sp) {
+      if (c1 <= sp[0] || c0 >= sp[1]) { out.push(sp); return; }
+      if (c0 > sp[0]) out.push([sp[0], c0]);
+      if (c1 < sp[1]) out.push([c1, sp[1]]);
+    });
+    return out;
+  }
+
+  /*
+   * Join fill chains into as few paths as possible: chains are taken
+   * nearest-first (either direction), and the gap between two chains is
+   * crossed by running stitches that stay inside the shape, either straight
+   * across or along the edge, so no jump or trim is needed. Gaps that can't
+   * be crossed inside the shape start a new path.
+   */
+  function joinChains(chains, rings, from, cuts) {
+    var left = chains.filter(function (c) { return c.length > 1; });
+    var out = [], cur = null, pos = from;
+    while (left.length) {
+      var best = 0, rev = false, bd = Infinity;
+      for (var i = 0; i < left.length; i++) {
+        var c = left[i];
+        if (!pos) { best = 0; rev = false; break; }
+        var d0 = G.dist(pos, c[0]), d1 = G.dist(pos, c[c.length - 1]);
+        if (d0 < bd) { bd = d0; best = i; rev = false; }
+        if (d1 < bd) { bd = d1; best = i; rev = true; }
+      }
+      var ch = left.splice(best, 1)[0];
+      if (rev) ch = ch.slice().reverse();
+      var bridge = cur ? travel(cur[cur.length - 1], ch[0], rings, cuts) : null;
+      if (cur && bridge) cur = cur.concat(bridge, ch.slice(1));
+      else { if (cur) out.push(cur); cur = ch.slice(); }
+      pos = cur[cur.length - 1];
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  // Running stitches from a to b that stay inside the rings and out of the
+  // cut-out areas (shapes sewn later on top), or null.
+  function travel(a, b, rings, cuts) {
+    cuts = cuts || [];
+    var d = G.dist(a, b);
+    if (d < 0.05) return [];
+    var ok = function (p) { return insideArea(p, rings, cuts); };
+    if (pathOk([a, b], ok)) return run([a, b], 2.5).slice(1, -1);
+    // walk along the nearest edge (of the shape or of a cut-out), the shorter way round
+    var best = null;
+    var edges = rings.slice();
+    cuts.forEach(function (c) { edges = edges.concat(c); });
+    edges.forEach(function (ring) {
+      var A = nearestOnRing(ring, a), B = nearestOnRing(ring, b);
+      if (A.d > 1 || B.d > 1) return;
+      var n = ring.length, fwd = [A.pt], bwd = [A.pt];
+      if (A.i !== B.i || A.u > B.u) {
+        // forward: vertices after A's segment up to and including B's segment start
+        for (var i = (A.i + 1) % n, guard = 0; guard <= n; i = (i + 1) % n, guard++) { fwd.push(ring[i]); if (i === B.i) break; }
+      }
+      if (A.i !== B.i || A.u < B.u) {
+        // backward: A's segment start, then earlier vertices down to B's segment end
+        var stop = (B.i + 1) % n;
+        for (var j = A.i, g2 = 0; g2 <= n; j = (j - 1 + n) % n, g2++) { bwd.push(ring[j]); if (j === stop) break; }
+      }
+      fwd.push(B.pt); bwd.push(B.pt);
+      [fwd, bwd].forEach(function (cand) {
+        if (!pathOk(cand, ok)) return;
+        if (!best || G.length(cand) < G.length(best)) best = cand;
+      });
+    });
+    if (!best || G.length(best) > 6 * d + 20) return null;
+    return run([a].concat(best, [b]), 2.5).slice(1, -1);
+  }
+
+  // Closest point on a closed ring: segment index i (ring[i] -> ring[i+1]), position u along it.
+  function nearestOnRing(ring, p) {
+    var res = { d: Infinity }, n = ring.length;
+    for (var i = 0; i < n; i++) {
+      var a = ring[i], b = ring[(i + 1) % n];
+      var dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+      var u = L2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2)) : 0;
+      var q = [a[0] + u * dx, a[1] + u * dy], d = G.dist(p, q);
+      if (d < res.d) res = { d: d, i: i, u: u, pt: q };
+    }
+    return res;
+  }
+
+  // Inside the shape (or on its edge) and not deep inside a cut-out.
+  function insideArea(p, rings, cuts) {
+    var tol = 0.3;
+    var inShape = G.inside(p, rings) || rings.some(function (r) { return G.distToPolyline(p, r.concat([r[0]])) < tol; });
+    if (!inShape) return false;
+    return !cuts.some(function (c) {
+      return G.inside(p, c) && !c.some(function (r) { return G.distToPolyline(p, r.concat([r[0]])) < tol; });
+    });
+  }
+
+  function pathOk(pts, ok) {
+    for (var i = 1; i < pts.length; i++) {
+      var a = pts[i - 1], b = pts[i], n = Math.max(1, Math.ceil(G.dist(a, b) / 0.5));
+      for (var k = 1; k < n; k++) {
+        if (!ok([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n])) return false;
+      }
+    }
+    return true;
+  }
+
+  // Underlay then top fill, joined into as few paths as possible.
+  function layered(rings, layers, from, cuts) {
+    var out = [], pos = from;
+    layers.forEach(function (chains) {
+      var joined = joinChains(chains, rings, pos, cuts);
+      if (!joined.length) return;
+      if (out.length) {
+        var last = out[out.length - 1], br = travel(last[last.length - 1], joined[0][0], rings, cuts);
+        if (br) { out[out.length - 1] = last.concat(br, joined[0].slice(1)); joined = joined.slice(1); }
+      }
+      out = out.concat(joined);
+      var lp = out[out.length - 1];
+      pos = lp[lp.length - 1];
+    });
+    return out;
+  }
+
   function tatami(rings, o) {
     o = o || {};
-    var paths = [];
-    if (o.underlay !== false) {
-      paths = paths.concat(scanFill(rings, { angle: (o.angle || 0) + 90, spacing: 2, stitchLen: 3, inset: 0.5 }));
+    var layers = [];
+    if (o.underlay !== false && o.underlay !== 'none') {
+      layers.push(scanFill(rings, { angle: (o.angle || 0) + 90, spacing: 2, stitchLen: 3, inset: 0.5, cut: o.cut, overlap: 1.5 }));
     }
-    return paths.concat(scanFill(rings, { angle: o.angle || 0, spacing: o.spacing || 0.45, stitchLen: o.stitchLen || 3.5, extend: 0.1 }));
+    layers.push(scanFill(rings, { angle: o.angle || 0, spacing: o.spacing || 0.45, stitchLen: o.stitchLen || 3.5, extend: o.comp == null ? 0.1 : o.comp, cut: o.cut }));
+    return layered(rings, layers, o.from, o.cut);
   }
 
   // Satin across a whole area; rows over 9 mm get split so no stitch is too long.
   function satinFill(rings, o) {
     o = o || {};
-    var paths = [];
-    if (o.underlay !== false) paths = paths.concat(scanFill(rings, { angle: (o.angle || 0) + 90, spacing: 1.8, stitchLen: 3, inset: 0.4 }));
-    return paths.concat(scanFill(rings, { angle: o.angle || 0, spacing: o.density || 0.4, stitchLen: 9, extend: o.comp == null ? 0.15 : o.comp }));
+    var layers = [];
+    if (o.underlay !== false && o.underlay !== 'none') layers.push(scanFill(rings, { angle: (o.angle || 0) + 90, spacing: 1.8, stitchLen: 3, inset: 0.4, cut: o.cut, overlap: 1.5 }));
+    layers.push(scanFill(rings, { angle: o.angle || 0, spacing: o.density || 0.4, stitchLen: 9, extend: o.comp == null ? 0.15 : o.comp, cut: o.cut }));
+    return layered(rings, layers, o.from, o.cut);
   }
 
   root.OpenStitch = root.OpenStitch || {};
   root.OpenStitch.fills = {
     run: run, bean: bean, satinColumn: satinColumn, splitSatin: splitSatin,
-    scanFill: scanFill, tatami: tatami, satinFill: satinFill
+    scanFill: scanFill, tatami: tatami, satinFill: satinFill, joinChains: joinChains, travel: travel
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

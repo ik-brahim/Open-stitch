@@ -109,10 +109,14 @@
         if (c.t === 'stitch' && tx === cx && ty === cy) continue; // zero-length stitch: skip
         moveTo(tx, ty, c.t === 'jump' ? 0x80 : 0x00);
       } else if (c.t === 'trim') {
-        // Tajima convention: a run of jumps is read as a trim. Net movement zero.
-        recs.push(encodeRecord(2, 2, 0x80));
-        recs.push(encodeRecord(-4, -4, 0x80));
-        recs.push(encodeRecord(2, 2, 0x80));
+        // Tajima convention: a run of jumps is read as a trim (most machines
+        // trim after 2-3 jumps; set opts.trimJumps to match yours). Net movement zero.
+        var tj = Math.max(1, Math.min(8, opts.trimJumps == null ? 3 : opts.trimJumps | 0));
+        for (var q = 0; q < tj; q++) {
+          // +2, -2, +2, -2 ... and a zero move last when the count is odd
+          var step = (tj % 2 === 1 && q === tj - 1) ? 0 : (q % 2 === 0 ? 2 : -2);
+          recs.push(encodeRecord(step, step, 0x80));
+        }
       } else if (c.t === 'color') {
         recs.push(encodeRecord(0, 0, 0xC0));
         colorChanges++;

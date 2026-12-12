@@ -1,18 +1,18 @@
 /*
- * Open Stitch — user interface.
+ * Open Stitch — application: state, persistence, undo/redo, preview,
+ * modes, threads, settings, export, machine test and viewer.
  */
 (function () {
   'use strict';
 
-  var OS = window.OpenStitch;
+  var OS = window.OpenStitch, UI = OS.ui, $ = UI.$, esc = UI.esc, toast = UI.toast;
   var STORE_KEY = 'openstitch.project.v1';
   var MAX_THREADS = 12;
   var VIEWER_COLORS = ['#1f3a93', '#c0392b', '#2e9e5b', '#8e44ad', '#e67e22', '#16a085', '#2c3e50', '#d4ac0d', '#7f8c8d', '#b03a6f'];
-
-  var $ = function (id) { return document.getElementById(id); };
+  var SHAPE_SETTINGS = ['density', 'tatamiSpacing', 'tatamiLength', 'pullComp', 'underlayType', 'knockdown'];
 
   var state = load() || fresh();
-  var ui = { tool: 'paint', paintThread: 0, viewer: null, result: null, sim: null, playing: false };
+  var ui = { viewer: null, result: null, transform: null };
 
   /* ---------- persistence ---------- */
 
@@ -20,9 +20,12 @@
     var d = OS.generator.defaults();
     d.mode = 'border';
     d.shapes = OS.shapes.defaults();
+    d.stitch.trimJumps = 3;
+    d.exportFormat = 'dst';
+    d.fabric = 'woven';
+    d.customFabric = null;
     return d;
   }
-
   function load() {
     try {
       var raw = localStorage.getItem(STORE_KEY);
@@ -40,7 +43,7 @@
     var out = {
       name: typeof p.name === 'string' ? p.name : d.name,
       threads: Array.isArray(p.threads) && p.threads.length ? p.threads.slice(0, MAX_THREADS).map(function (t) {
-        return { name: String(t.name || 'Thread'), hex: /^#[0-9a-f]{6}$/i.test(t.hex) ? t.hex : '#333333' };
+        return { name: String(t.name || 'Thread'), hex: /^#[0-9a-f]{6}$/i.test(t.hex) ? t.hex : '#333333', code: t.code ? String(t.code).slice(0, 24) : '' };
       }) : d.threads,
       motif: p.motif && p.motif.w > 0 && p.motif.h > 0 && Array.isArray(p.motif.cells) && p.motif.cells.length === p.motif.w * p.motif.h ? p.motif : d.motif,
       layout: Object.assign({}, d.layout, p.layout || {}),
@@ -49,7 +52,10 @@
       stitch: Object.assign({}, d.stitch, p.stitch || {}),
       hoop: p.hoop || d.hoop,
       mode: p.mode === 'shapes' ? 'shapes' : 'border',
-      shapes: d.shapes
+      shapes: d.shapes,
+      exportFormat: OS.formats.FORMATS[p.exportFormat] ? p.exportFormat : 'dst',
+      fabric: typeof p.fabric === 'string' ? p.fabric : '',
+      customFabric: p.customFabric && typeof p.customFabric === 'object' ? p.customFabric : null
     };
     out.layout.cycle = Object.assign({}, d.layout.cycle, (p.layout && p.layout.cycle) || {});
     var n = out.threads.length;
@@ -59,9 +65,13 @@
     out.outline.thread = fix(out.outline.thread);
     out.layout.cycle.thread = fix(out.layout.cycle.thread);
     out.layout.cycle.seq = (out.layout.cycle.seq || []).filter(function (i) { return i >= 0 && i < n; });
-    if (p.shapes && Array.isArray(p.shapes.elements)) {
+    if (p.shapes && typeof p.shapes === 'object') {
       var sh = Object.assign({}, d.shapes, p.shapes);
-      sh.elements = p.shapes.elements.filter(function (el) { return el && OS.shapes.KINDS[el.kind]; }).map(function (el) {
+      if (p.shapes.underlay === false && !p.shapes.underlayType) sh.underlayType = 'none';
+      sh.underlay = true;
+      sh.elements = (Array.isArray(p.shapes.elements) ? p.shapes.elements : []).filter(function (el) {
+        return el && OS.shapes.KINDS[el.kind];
+      }).map(function (el) {
         var base = OS.shapes.makeElement(el.kind);
         var m = Object.assign(base, el);
         m.repeat = Object.assign({}, base.repeat, el.repeat || {});
@@ -69,11 +79,52 @@
         m.thread = fix(m.thread);
         m.outlineThread = fix(m.outlineThread);
         if (m.kind === 'curve' && !(Array.isArray(m.ctrl) && m.ctrl.length >= 2)) m.ctrl = base.ctrl;
+        if ((m.kind === 'poly' || m.kind === 'path') && !Array.isArray(m.pts)) m.pts = base.pts;
+        if (m.kind === 'text') m.text = String(m.text == null ? '' : m.text).slice(0, 200);
         return m;
       });
       out.shapes = sh;
     }
+    out.stitch.trimJumps = Math.max(1, Math.min(8, (out.stitch.trimJumps | 0) || 3));
     return out;
+  }
+
+  /* ---------- undo / redo ---------- */
+
+  var hist = { past: [], future: [], last: null, timer: null };
+  function recordHistory(now) {
+    clearTimeout(hist.timer);
+    var take = function () {
+      var snap = JSON.stringify(state);
+      if (snap === hist.last) return;
+      if (hist.last !== null) { hist.past.push(hist.last); if (hist.past.length > 150) hist.past.shift(); }
+      hist.last = snap;
+      hist.future = [];
+      syncUndo();
+    };
+    if (now) take(); else hist.timer = setTimeout(take, 350);
+  }
+  function restore(snap) {
+    state = sanitize(JSON.parse(snap));
+    refreshAll(true);
+    // compare future edits against the restored (normalised) state
+    hist.last = JSON.stringify(state);
+    syncUndo();
+  }
+  function undo() {
+    recordHistory(true);
+    if (!hist.past.length) return;
+    hist.future.push(hist.last);
+    restore(hist.past.pop());
+  }
+  function redo() {
+    if (!hist.future.length) return;
+    hist.past.push(hist.last);
+    restore(hist.future.pop());
+  }
+  function syncUndo() {
+    $('undoBtn').disabled = !hist.past.length && JSON.stringify(state) === hist.last;
+    $('redoBtn').disabled = !hist.future.length;
   }
 
   /* ---------- generation + preview ---------- */
@@ -81,7 +132,8 @@
   var genTimer = null;
   function changed() {
     clearTimeout(genTimer);
-    genTimer = setTimeout(function () { regenerate(); save(); }, 80);
+    genTimer = setTimeout(function () { regenerate(); save(); recordHistory(); }, 80);
+    $('undoBtn').disabled = false;
   }
 
   function regenerate() {
@@ -92,7 +144,6 @@
       ui.result = { cmds: [{ t: 'end' }], blocks: [] };
     }
     var s = OS.dst.stats(ui.result.cmds);
-    ui.sim = null;
     $('simRange').max = s.stitches;
     $('simRange').value = s.stitches;
     if (!ui.viewer) showStats(s, ui.result.blocks.map(function (b) {
@@ -103,7 +154,10 @@
   }
 
   function current() {
-    if (ui.viewer) return { cmds: ui.viewer.cmds, colorFor: function (i) { return VIEWER_COLORS[i % VIEWER_COLORS.length]; } };
+    if (ui.viewer) {
+      var vc = ui.viewer.colors;
+      return { cmds: ui.viewer.cmds, colorFor: function (i) { return (vc && vc[i]) || VIEWER_COLORS[i % VIEWER_COLORS.length]; } };
+    }
     var blocks = ui.result ? ui.result.blocks : [];
     return {
       cmds: ui.result ? ui.result.cmds : [],
@@ -146,7 +200,7 @@
       closeViewer();
       applyMode();
       OS.shapeEditor.refresh();
-      regenerate(); save();
+      regenerate(); save(); recordHistory(true);
     });
   });
 
@@ -160,7 +214,7 @@
       '<span>≈ <b>' + Math.max(1, Math.round(minutes)) + '</b> min @ 700 spm</span>';
 
     $('blocks').innerHTML = blocks.map(function (b, i) {
-      return '<span class="blk"><i style="background:' + b.hex + '"></i>' + (i + 1) + '. ' + escapeHtml(b.label) + '</span>';
+      return '<span class="blk"><i style="background:' + esc(b.hex || '#333') + '"></i>' + (i + 1) + '. ' + esc(b.label) + '</span>';
     }).join('');
 
     var warn = $('hoopWarn');
@@ -169,173 +223,35 @@
       var hw = hoop.split('x').map(Number);
       var fits = (s.width <= hw[0] && s.height <= hw[1]) || (s.width <= hw[1] && s.height <= hw[0]);
       warn.hidden = fits;
-      if (!fits) warn.textContent = 'Too big for a ' + hw[0] + ' × ' + hw[1] + ' mm hoop. Reduce repeats or cross size, or split the design.';
+      if (!fits) warn.textContent = 'Too big for a ' + hw[0] + ' × ' + hw[1] + ' mm hoop. Make it smaller or choose a bigger hoop.';
     } else warn.hidden = true;
   }
 
-  function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; });
-  }
-
-  /* ---------- motif editor ---------- */
-
-  var motifCanvas = $('motifCanvas');
-  var cellPx = 20;
-
-  function drawMotif() {
-    var m = state.motif;
-    var wrap = motifCanvas.parentElement;
-    var avail = Math.max(160, wrap.clientWidth - 2);
-    cellPx = Math.max(8, Math.min(30, Math.floor(avail / m.w)));
-    var W = m.w * cellPx, H = m.h * cellPx;
-    var dpr = window.devicePixelRatio || 1;
-    motifCanvas.style.width = W + 'px';
-    motifCanvas.style.height = H + 'px';
-    motifCanvas.width = W * dpr;
-    motifCanvas.height = H * dpr;
-    var ctx = motifCanvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#fffdf8';
-    ctx.fillRect(0, 0, W, H);
-    for (var y = 0; y < m.h; y++) {
-      for (var x = 0; x < m.w; x++) {
-        var v = m.cells[y * m.w + x];
-        if (v < 0) continue;
-        var col = (state.threads[v] || {}).hex || '#333';
-        ctx.fillStyle = OS.render.shade(col, 0.55);
-        ctx.fillRect(x * cellPx, y * cellPx, cellPx, cellPx);
-        ctx.strokeStyle = col;
-        ctx.lineWidth = Math.max(1.5, cellPx * 0.16);
-        ctx.lineCap = 'round';
-        var p = cellPx * 0.2;
-        ctx.beginPath();
-        ctx.moveTo(x * cellPx + p, y * cellPx + p); ctx.lineTo((x + 1) * cellPx - p, (y + 1) * cellPx - p);
-        ctx.moveTo((x + 1) * cellPx - p, y * cellPx + p); ctx.lineTo(x * cellPx + p, (y + 1) * cellPx - p);
-        ctx.stroke();
-      }
-    }
-    // grid
-    ctx.lineWidth = 1;
-    for (var gx = 0; gx <= m.w; gx++) {
-      ctx.strokeStyle = gx % 5 === 0 ? 'rgba(0,0,0,0.28)' : 'rgba(0,0,0,0.1)';
-      ctx.beginPath(); ctx.moveTo(gx * cellPx + 0.5, 0); ctx.lineTo(gx * cellPx + 0.5, H); ctx.stroke();
-    }
-    for (var gy = 0; gy <= m.h; gy++) {
-      ctx.strokeStyle = gy % 5 === 0 ? 'rgba(0,0,0,0.28)' : 'rgba(0,0,0,0.1)';
-      ctx.beginPath(); ctx.moveTo(0, gy * cellPx + 0.5); ctx.lineTo(W, gy * cellPx + 0.5); ctx.stroke();
-    }
-    // centre guides
-    ctx.strokeStyle = 'rgba(220,60,60,0.45)';
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, H);
-    ctx.moveTo(0, H / 2); ctx.lineTo(W, H / 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  function cellAt(ev) {
-    var r = motifCanvas.getBoundingClientRect();
-    var x = Math.floor((ev.clientX - r.left) / cellPx), y = Math.floor((ev.clientY - r.top) / cellPx);
-    if (x < 0 || y < 0 || x >= state.motif.w || y >= state.motif.h) return null;
-    return [x, y];
-  }
-
-  function setCell(x, y, v) {
-    var m = state.motif;
-    m.cells[y * m.w + x] = v;
-    if ($('mirrorPaint').checked) m.cells[y * m.w + (m.w - 1 - x)] = v;
-  }
-
-  function flood(x, y, v) {
-    var m = state.motif, target = m.cells[y * m.w + x];
-    if (target === v) return;
-    var stack = [[x, y]];
-    while (stack.length) {
-      var p = stack.pop(), px = p[0], py = p[1];
-      if (px < 0 || py < 0 || px >= m.w || py >= m.h) continue;
-      if (m.cells[py * m.w + px] !== target) continue;
-      m.cells[py * m.w + px] = v;
-      stack.push([px + 1, py], [px - 1, py], [px, py + 1], [px, py - 1]);
-    }
-  }
-
-  var painting = false, paintValue = 0;
-  motifCanvas.addEventListener('pointerdown', function (ev) {
-    var c = cellAt(ev);
-    if (!c) return;
-    ev.preventDefault();
-    if (ui.tool === 'fill') {
-      flood(c[0], c[1], ui.paintThread);
-      if ($('mirrorPaint').checked) flood(state.motif.w - 1 - c[0], c[1], ui.paintThread);
-      drawMotif(); changed();
-      return;
-    }
-    var curV = state.motif.cells[c[1] * state.motif.w + c[0]];
-    // tapping a cell that already has the paint colour erases it
-    paintValue = ui.tool === 'erase' || curV === ui.paintThread ? -1 : ui.paintThread;
-    painting = true;
-    motifCanvas.setPointerCapture(ev.pointerId);
-    setCell(c[0], c[1], paintValue);
-    drawMotif();
-  });
-  motifCanvas.addEventListener('pointermove', function (ev) {
-    if (!painting) return;
-    var c = cellAt(ev);
-    if (!c) return;
-    if (state.motif.cells[c[1] * state.motif.w + c[0]] === paintValue) return;
-    setCell(c[0], c[1], paintValue);
-    drawMotif();
-  });
-  function endPaint() { if (painting) { painting = false; changed(); } }
-  motifCanvas.addEventListener('pointerup', endPaint);
-  motifCanvas.addEventListener('pointercancel', endPaint);
-
-  document.querySelectorAll('.seg [data-tool]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      ui.tool = b.dataset.tool;
-      document.querySelectorAll('.seg [data-tool]').forEach(function (o) { o.classList.toggle('on', o === b); });
-    });
-  });
-
-  function resizeMotif(w, h) {
-    w = Math.max(1, Math.min(60, w | 0)); h = Math.max(1, Math.min(60, h | 0));
-    var m = state.motif, cells = [];
-    // keep the design centred when resizing
-    var dx = Math.floor((w - m.w) / 2), dy = Math.floor((h - m.h) / 2);
-    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
-      var sx = x - dx, sy = y - dy;
-      cells.push(sx >= 0 && sy >= 0 && sx < m.w && sy < m.h ? m.cells[sy * m.w + sx] : -1);
-    }
-    state.motif = { w: w, h: h, cells: cells };
-  }
-
-  /* ---------- thread widgets ---------- */
+  /* ---------- threads ---------- */
 
   function threadOptions(sel, value) {
     sel.innerHTML = state.threads.map(function (t, i) {
-      return '<option value="' + i + '">' + (i + 1) + '. ' + escapeHtml(t.name) + '</option>';
+      return '<option value="' + i + '">' + (i + 1) + '. ' + esc(t.name) + '</option>';
     }).join('');
     sel.value = String(value);
   }
 
   function renderThreadWidgets() {
-    // paint chips
-    if (ui.paintThread >= state.threads.length) ui.paintThread = 0;
+    var pt = OS.motifEditor.paintThread();
+    if (pt >= state.threads.length) { pt = 0; OS.motifEditor.setPaintThread(0); }
     $('paintThreads').innerHTML = state.threads.map(function (t, i) {
-      return '<button class="chip' + (i === ui.paintThread ? ' on' : '') + '" data-i="' + i + '" title="' + escapeHtml(t.name) + '">' +
-        '<i style="background:' + t.hex + '"></i>' + (i + 1) + '</button>';
+      return '<button class="chip' + (i === pt ? ' on' : '') + '" data-i="' + i + '" title="' + esc(t.name) + '">' +
+        '<i style="background:' + esc(t.hex) + '"></i>' + (i + 1) + '</button>';
     }).join('');
     $('paintThreads').querySelectorAll('.chip').forEach(function (b) {
-      b.addEventListener('click', function () { ui.paintThread = +b.dataset.i; ui.tool = 'paint'; syncTool(); renderThreadWidgets(); });
+      b.addEventListener('click', function () { OS.motifEditor.setPaintThread(+b.dataset.i); renderThreadWidgets(); });
     });
 
-    // cycle sequence chips
     var seq = state.layout.cycle.seq;
     $('cycleSeq').innerHTML = state.threads.map(function (t, i) {
       var pos = seq.indexOf(i);
       return '<button class="chip' + (pos >= 0 ? ' on' : '') + '" data-i="' + i + '">' +
-        '<i style="background:' + t.hex + '"></i>' + (pos >= 0 ? '<b>' + (pos + 1) + '</b>' : '') + escapeHtml(t.name) + '</button>';
+        '<i style="background:' + esc(t.hex) + '"></i>' + (pos >= 0 ? '<b>' + (pos + 1) + '</b>' : '') + esc(t.name) + '</button>';
     }).join('');
     $('cycleSeq').querySelectorAll('.chip').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -349,34 +265,38 @@
     threadOptions($('frameThread'), state.frame.thread);
     threadOptions($('outlineThread'), state.outline.thread);
 
-    // thread list editor
     $('threadList').innerHTML = state.threads.map(function (t, i) {
       return '<div class="thread-row" data-i="' + i + '">' +
         '<span class="num">' + (i + 1) + '</span>' +
-        '<input type="color" value="' + t.hex + '" aria-label="Colour of thread ' + (i + 1) + '">' +
-        '<input type="text" value="' + escapeHtml(t.name) + '" maxlength="24" aria-label="Name of thread ' + (i + 1) + '">' +
+        '<input type="color" value="' + esc(t.hex) + '" aria-label="Colour of thread ' + (i + 1) + '">' +
+        '<input type="text" class="tname" value="' + esc(t.name) + '" maxlength="24" aria-label="Name of thread ' + (i + 1) + '">' +
+        '<input type="text" class="tcode" value="' + esc(t.code || '') + '" maxlength="24" placeholder="Code" aria-label="Brand code of thread ' + (i + 1) + '">' +
         (state.threads.length > 1 ? '<button class="btn small ghost danger" aria-label="Remove thread ' + (i + 1) + '">✕</button>' : '') +
         '</div>';
     }).join('');
     $('threadList').querySelectorAll('.thread-row').forEach(function (row) {
       var i = +row.dataset.i;
       row.querySelector('input[type=color]').addEventListener('input', function (e) {
-        state.threads[i].hex = e.target.value; drawMotif(); changed();
+        state.threads[i].hex = e.target.value; OS.motifEditor.draw(); changed();
       });
       row.querySelector('input[type=color]').addEventListener('change', renderThreadWidgets);
-      row.querySelector('input[type=text]').addEventListener('change', function (e) {
+      row.querySelector('.tname').addEventListener('change', function (e) {
         state.threads[i].name = e.target.value || ('Thread ' + (i + 1)); renderThreadWidgets(); changed();
+      });
+      row.querySelector('.tcode').addEventListener('change', function (e) {
+        state.threads[i].code = e.target.value.trim(); changed();
       });
       var del = row.querySelector('button');
       if (del) del.addEventListener('click', function () { removeThread(i); });
     });
     $('addThread').disabled = state.threads.length >= MAX_THREADS;
-    if (OS.shapeEditor && editorReady) OS.shapeEditor.refresh();
+    if (editorReady) OS.shapeEditor.refresh();
   }
 
   function removeThread(k) {
-    var used = state.motif.cells.some(function (v) { return v === k; });
-    if (used && !confirmInline('Thread ' + (k + 1) + ' is used in the motif. Remove it and clear those squares?')) return;
+    var used = state.motif.cells.some(function (v) { return v === k; }) ||
+      state.shapes.elements.some(function (el) { return el.thread === k || el.outlineThread === k; });
+    if (used && !UI.confirmInline('Thread ' + (k + 1) + ' is in use. Remove it anyway?')) return;
     state.threads.splice(k, 1);
     var remap = function (v) { return v === k ? -1 : v > k ? v - 1 : v; };
     var keep = function (v) { var r = remap(v); return r < 0 ? 0 : r; };
@@ -386,236 +306,174 @@
     state.layout.cycle.thread = keep(state.layout.cycle.thread);
     state.layout.cycle.seq = state.layout.cycle.seq.map(remap).filter(function (v) { return v >= 0; });
     state.shapes.elements.forEach(function (el) { el.thread = keep(el.thread); el.outlineThread = keep(el.outlineThread); });
-    OS.shapeEditor.refresh();
-    renderThreadWidgets(); drawMotif(); changed();
+    renderThreadWidgets(); OS.motifEditor.draw(); changed();
   }
 
-  // Simple two-tap confirmation that avoids blocking browser dialogs.
-  var pendingConfirm = null;
-  function confirmInline(msg) {
-    if (pendingConfirm === msg) { pendingConfirm = null; return true; }
-    pendingConfirm = msg;
-    toast(msg + ' Tap again to confirm.');
-    setTimeout(function () { if (pendingConfirm === msg) pendingConfirm = null; }, 4000);
-    return false;
-  }
-
-  var toastTimer;
-  function toast(msg) {
-    var t = document.querySelector('.toast');
-    if (!t) { t = document.createElement('div'); t.className = 'toast'; document.body.appendChild(t); }
-    t.textContent = msg;
-    t.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 3500);
-  }
-
-  function syncTool() {
-    document.querySelectorAll('.seg [data-tool]').forEach(function (o) { o.classList.toggle('on', o.dataset.tool === ui.tool); });
-  }
-
-  /* ---------- form binding ---------- */
-
-  function num(id, get, set) {
-    var el = $(id);
-    el.value = get();
-    el.addEventListener('input', function () {
-      var v = parseFloat(el.value);
-      if (isNaN(v)) return;
-      var min = el.min !== '' ? +el.min : -Infinity, max = el.max !== '' ? +el.max : Infinity;
-      set(Math.max(min, Math.min(max, v)));
-      changed();
-    });
-  }
-  function chk(id, get, set, after) {
-    var el = $(id);
-    el.checked = !!get();
-    el.addEventListener('change', function () { set(el.checked); if (after) after(); changed(); });
-  }
-  function sel(id, get, set) {
-    var el = $(id);
-    el.value = String(get());
-    el.addEventListener('change', function () { set(el.value); changed(); });
-  }
+  /* ---------- settings ---------- */
 
   function bindForm() {
+    var c = changed;
     $('designName').value = state.name;
-    num('cell', function () { return state.layout.cell; }, function (v) { state.layout.cell = v; });
-    num('repeats', function () { return state.layout.repeats; }, function (v) { state.layout.repeats = Math.round(v); });
-    num('gap', function () { return state.layout.gap; }, function (v) { state.layout.gap = Math.round(v); });
-    chk('mirrorAlt', function () { return state.layout.mirrorAlternate; }, function (v) { state.layout.mirrorAlternate = v; });
-    chk('cycleOn', function () { return state.layout.cycle.enabled; }, function (v) { state.layout.cycle.enabled = v; }, syncCycleBox);
-    sel('cycleThread', function () { return state.layout.cycle.thread; }, function (v) { state.layout.cycle.thread = +v; });
-    sel('frameType', function () { return state.frame.type; }, function (v) { state.frame.type = v; });
-    sel('frameThread', function () { return state.frame.thread; }, function (v) { state.frame.thread = +v; });
-    num('frameGap', function () { return state.frame.gap; }, function (v) { state.frame.gap = Math.round(v); });
-    chk('outlineOn', function () { return state.outline.enabled; }, function (v) { state.outline.enabled = v; });
-    num('outlineMargin', function () { return state.outline.margin; }, function (v) { state.outline.margin = v; });
-    sel('outlineThread', function () { return state.outline.thread; }, function (v) { state.outline.thread = +v; });
-    num('trimOver', function () { return state.stitch.trimOver; }, function (v) { state.stitch.trimOver = v; });
-    num('runLength', function () { return state.stitch.runLength; }, function (v) { state.stitch.runLength = v; });
-    chk('tie', function () { return state.stitch.tie; }, function (v) { state.stitch.tie = v; });
-    sel('hoop', function () { return state.hoop; }, function (v) { state.hoop = v; });
-    num('density', function () { return state.shapes.density; }, function (v) { state.shapes.density = v; });
-    num('tatamiSpacing', function () { return state.shapes.tatamiSpacing; }, function (v) { state.shapes.tatamiSpacing = v; });
-    num('tatamiLength', function () { return state.shapes.tatamiLength; }, function (v) { state.shapes.tatamiLength = v; });
-    chk('underlay', function () { return state.shapes.underlay; }, function (v) { state.shapes.underlay = v; });
+    UI.num('cell', function () { return state.layout.cell; }, function (v) { state.layout.cell = v; }, c);
+    UI.num('repeats', function () { return state.layout.repeats; }, function (v) { state.layout.repeats = Math.round(v); }, c);
+    UI.num('gap', function () { return state.layout.gap; }, function (v) { state.layout.gap = Math.round(v); }, c);
+    UI.chk('mirrorAlt', function () { return state.layout.mirrorAlternate; }, function (v) { state.layout.mirrorAlternate = v; }, c);
+    UI.chk('cycleOn', function () { return state.layout.cycle.enabled; }, function (v) { state.layout.cycle.enabled = v; }, function () { syncCycleBox(); c(); });
+    UI.sel('cycleThread', function () { return state.layout.cycle.thread; }, function (v) { state.layout.cycle.thread = +v; }, c);
+    UI.sel('frameType', function () { return state.frame.type; }, function (v) { state.frame.type = v; }, c);
+    UI.sel('frameThread', function () { return state.frame.thread; }, function (v) { state.frame.thread = +v; }, c);
+    UI.num('frameGap', function () { return state.frame.gap; }, function (v) { state.frame.gap = Math.round(v); }, c);
+    UI.chk('outlineOn', function () { return state.outline.enabled; }, function (v) { state.outline.enabled = v; }, c);
+    UI.num('outlineMargin', function () { return state.outline.margin; }, function (v) { state.outline.margin = v; }, c);
+    UI.sel('outlineThread', function () { return state.outline.thread; }, function (v) { state.outline.thread = +v; }, c);
+    UI.num('trimOver', function () { return state.stitch.trimOver; }, function (v) { state.stitch.trimOver = v; }, c);
+    UI.num('runLength', function () { return state.stitch.runLength; }, function (v) { state.stitch.runLength = v; }, c);
+    UI.num('trimJumps', function () { return state.stitch.trimJumps; }, function (v) { state.stitch.trimJumps = Math.round(v); }, c);
+    UI.chk('tie', function () { return state.stitch.tie; }, function (v) { state.stitch.tie = v; }, c);
+    UI.sel('hoop', function () { return state.hoop; }, function (v) { state.hoop = v; }, c);
+    var custom = function () { state.fabric = ''; $('fabric').value = ''; c(); };
+    UI.num('density', function () { return state.shapes.density; }, function (v) { state.shapes.density = v; }, custom);
+    UI.num('tatamiSpacing', function () { return state.shapes.tatamiSpacing; }, function (v) { state.shapes.tatamiSpacing = v; }, custom);
+    UI.num('tatamiLength', function () { return state.shapes.tatamiLength; }, function (v) { state.shapes.tatamiLength = v; }, custom);
+    UI.num('pullComp', function () { return state.shapes.pullComp; }, function (v) { state.shapes.pullComp = v; }, custom);
+    UI.sel('underlayType', function () { return state.shapes.underlayType; }, function (v) { state.shapes.underlayType = v; }, custom);
+    UI.chk('knockdown', function () { return state.shapes.knockdown; }, function (v) { state.shapes.knockdown = v; }, custom);
+    UI.chk('cutUnder', function () { return state.shapes.cutUnder; }, function (v) { state.shapes.cutUnder = v; }, c);
+    UI.sel('exportFormat', function () { return state.exportFormat; }, function (v) { state.exportFormat = v; }, function () { save(); syncExportLabel(); });
+    $('fabric').addEventListener('change', function () { applyFabric($('fabric').value); });
     $('motifW').value = state.motif.w;
     $('motifH').value = state.motif.h;
     syncCycleBox();
   }
 
-  function refreshAll() {
-    // re-sync every input from state (after load / reset)
+  function fillFabrics() {
+    var F = OS.tools.FABRICS;
+    var opts = '<option value="">Custom</option>' + Object.keys(F).map(function (k) {
+      return '<option value="' + k + '">' + esc(F[k].label) + '</option>';
+    }).join('');
+    if (state.customFabric) opts += '<option value="mine">My machine (saved)</option>';
+    $('fabric').innerHTML = opts;
+    $('fabric').value = state.fabric || '';
+  }
+
+  function applyFabric(id) {
+    var src = id === 'mine' ? state.customFabric : OS.tools.FABRICS[id];
+    state.fabric = id;
+    if (src) {
+      SHAPE_SETTINGS.forEach(function (k) { if (src[k] !== undefined) state.shapes[k] = src[k]; });
+      if (src.trimJumps) state.stitch.trimJumps = src.trimJumps;
+      syncSettingFields();
+      toast((id === 'mine' ? 'My machine' : src.label) + ': settings applied. Sew the machine test to fine-tune.');
+    }
+    changed();
+  }
+
+  function syncSettingFields() {
+    ['density', 'tatamiSpacing', 'tatamiLength', 'pullComp'].forEach(function (k) { $(k).value = state.shapes[k]; });
+    $('underlayType').value = state.shapes.underlayType;
+    $('knockdown').checked = !!state.shapes.knockdown;
+    $('cutUnder').checked = state.shapes.cutUnder !== false;
+    $('trimJumps').value = state.stitch.trimJumps;
+  }
+
+  function refreshAll(fromHistory) {
     var ids = { cell: state.layout.cell, repeats: state.layout.repeats, gap: state.layout.gap, frameGap: state.frame.gap,
       outlineMargin: state.outline.margin, trimOver: state.stitch.trimOver, runLength: state.stitch.runLength,
       motifW: state.motif.w, motifH: state.motif.h, frameType: state.frame.type, hoop: state.hoop, designName: state.name,
-      density: state.shapes.density, tatamiSpacing: state.shapes.tatamiSpacing, tatamiLength: state.shapes.tatamiLength };
+      exportFormat: state.exportFormat };
     Object.keys(ids).forEach(function (k) { $(k).value = ids[k]; });
     $('mirrorAlt').checked = state.layout.mirrorAlternate;
     $('cycleOn').checked = state.layout.cycle.enabled;
     $('outlineOn').checked = state.outline.enabled;
     $('tie').checked = state.stitch.tie;
-    $('underlay').checked = state.shapes.underlay;
+    syncSettingFields();
+    fillFabrics();
     syncCycleBox();
+    syncExportLabel();
     applyMode();
-    OS.shapeEditor.deselect();
+    if (!fromHistory) OS.shapeEditor.deselect();
     OS.shapeEditor.refresh();
     renderThreadWidgets();
-    drawMotif();
+    OS.motifEditor.draw();
     regenerate();
     save();
+    if (!fromHistory) recordHistory(true);
   }
 
   function syncCycleBox() { $('cycleBox').hidden = !state.layout.cycle.enabled; }
 
-  /* ---------- buttons ---------- */
-
-  function fillPresets() {
-    var P = OS.motifs.PRESETS;
-    $('presetSel').innerHTML = Object.keys(P).map(function (k) { return '<option value="' + k + '">' + P[k].name + '</option>'; }).join('');
-  }
-
-  $('loadPreset').addEventListener('click', function () {
-    var id = $('presetSel').value;
-    state.motif = OS.motifs.build(id);
-    state.layout.gap = OS.motifs.PRESETS[id].gap;
-    $('gap').value = state.layout.gap;
-    $('motifW').value = state.motif.w; $('motifH').value = state.motif.h;
-    drawMotif(); changed();
-  });
-
-  $('motifW').addEventListener('change', function () { resizeMotif(+$('motifW').value, state.motif.h); $('motifW').value = state.motif.w; drawMotif(); changed(); });
-  $('motifH').addEventListener('change', function () { resizeMotif(state.motif.w, +$('motifH').value); $('motifH').value = state.motif.h; drawMotif(); changed(); });
-
-  $('flipH').addEventListener('click', function () {
-    var m = state.motif, c = [];
-    for (var y = 0; y < m.h; y++) for (var x = 0; x < m.w; x++) c.push(m.cells[y * m.w + (m.w - 1 - x)]);
-    m.cells = c; drawMotif(); changed();
-  });
-  $('flipV').addEventListener('click', function () {
-    var m = state.motif, c = [];
-    for (var y = 0; y < m.h; y++) for (var x = 0; x < m.w; x++) c.push(m.cells[(m.h - 1 - y) * m.w + x]);
-    m.cells = c; drawMotif(); changed();
-  });
-  $('clearMotif').addEventListener('click', function () {
-    if (!confirmInline('Clear the whole motif?')) return;
-    state.motif.cells = state.motif.cells.map(function () { return -1; });
-    drawMotif(); changed();
-  });
-
   $('addThread').addEventListener('click', function () {
     if (state.threads.length >= MAX_THREADS) return;
     var i = state.threads.length;
-    state.threads.push({ name: 'Thread ' + (i + 1), hex: VIEWER_COLORS[i % VIEWER_COLORS.length] });
+    state.threads.push({ name: 'Thread ' + (i + 1), hex: VIEWER_COLORS[i % VIEWER_COLORS.length], code: '' });
     renderThreadWidgets(); changed();
   });
 
   $('designName').addEventListener('input', function () { state.name = $('designName').value; save(); });
 
+  /* ---------- export ---------- */
+
   function fileBase() {
     return (state.name || 'design').replace(/[^A-Za-z0-9 _.-]+/g, '').trim().replace(/\s+/g, '_') || 'design';
   }
+  function formatExt(fmt) { return (OS.formats.FORMATS[fmt] || OS.formats.FORMATS.dst).ext; }
+  function syncExportLabel() { $('downloadDst').textContent = 'Download .' + formatExt(state.exportFormat); }
 
-  // Inside a claude.ai artifact the page cannot start downloads itself: it asks
-  // the host through the `downloads` capability, which does not accept .dst,
-  // so a DST file is handed over inside a .zip there.
-  var ALLOWED_HOST_EXT = /\.(png|json|zip|txt|csv|svg|pdf)$/i;
-  function download(blob, name) {
-    var host = window.claude && typeof window.claude.use === 'function' ? window.claude.use('downloads') : null;
-    if (!host) return plainDownload(blob, name);
-    host.then(function (dl) {
-      if (!dl) return plainDownload(blob, name);
-      var p = ALLOWED_HOST_EXT.test(name)
-        ? Promise.resolve({ blob: blob, name: name })
-        : blob.arrayBuffer().then(function (buf) {
-          return { blob: zipStore(name, new Uint8Array(buf)), name: name.replace(/\.[^.]+$/, '') + '.zip' };
-        });
-      return p.then(function (f) {
-        return dl.save({ filename: f.name, data: f.blob }).then(function () {
-          if (f.name !== name) toast('Saved ' + f.name + ' — unzip it to get ' + name + '.');
-        });
-      });
-    }).catch(function (err) {
-      if (err && err.code === 'declined') return;
-      toast('Could not save the file' + (err && err.message ? ': ' + err.message : '.'));
-    });
+  function blockColors(result) {
+    return result.blocks.map(function (b) { return (state.threads[b.thread] || {}).hex || '#333333'; });
   }
 
-  // Minimal ZIP (stored, no compression) holding one file.
-  function zipStore(name, data) {
-    var crcTable = zipStore.t || (zipStore.t = (function () {
-      var t = new Uint32Array(256);
-      for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
-      return t;
-    })());
-    var crc = 0xFFFFFFFF;
-    for (var i = 0; i < data.length; i++) crc = crcTable[(crc ^ data[i]) & 0xFF] ^ (crc >>> 8);
-    crc = (crc ^ 0xFFFFFFFF) >>> 0;
-    var fname = new TextEncoder().encode(name);
-    var local = new DataView(new ArrayBuffer(30));
-    local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true);
-    local.setUint32(14, crc, true); local.setUint32(18, data.length, true); local.setUint32(22, data.length, true);
-    local.setUint16(26, fname.length, true);
-    var central = new DataView(new ArrayBuffer(46));
-    central.setUint32(0, 0x02014b50, true); central.setUint16(4, 20, true); central.setUint16(6, 20, true);
-    central.setUint32(16, crc, true); central.setUint32(20, data.length, true); central.setUint32(24, data.length, true);
-    central.setUint16(28, fname.length, true);
-    var centralOffset = 30 + fname.length + data.length;
-    var end = new DataView(new ArrayBuffer(22));
-    end.setUint32(0, 0x06054b50, true); end.setUint16(8, 1, true); end.setUint16(10, 1, true);
-    end.setUint32(12, 46 + fname.length, true); end.setUint32(16, centralOffset, true);
-    return new Blob([local, fname, data, central, fname, end], { type: 'application/zip' });
-  }
-
-  function plainDownload(blob, name) {
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  function exportBytes(cmds, colors, label) {
+    return OS.formats.write(state.exportFormat, cmds, colors, { label: label || state.name || 'OpenStitch', trimJumps: state.stitch.trimJumps });
   }
 
   $('downloadDst').addEventListener('click', function () {
     if (ui.viewer) { toast('Close the viewer to export your own design.'); return; }
     regenerate();
     var s = OS.dst.stats(ui.result.cmds);
-    if (!s.stitches) { toast('The design is empty — paint some squares first.'); return; }
-    var bytes = OS.dst.encode(ui.result.cmds, { label: state.name || 'OpenStitch' });
-    download(new Blob([bytes], { type: 'application/octet-stream' }), fileBase() + '.DST');
-    if (!window.claude) toast('Saved ' + fileBase() + '.DST — ' + s.stitches.toLocaleString() + ' stitches.');
+    if (!s.stitches) { toast('The design is empty.'); return; }
+    var name = fileBase() + '.' + formatExt(state.exportFormat);
+    UI.download(new Blob([exportBytes(ui.result.cmds, blockColors(ui.result))], { type: 'application/octet-stream' }), name);
+    if (!window.claude) toast('Saved ' + name + ' — ' + s.stitches.toLocaleString() + ' stitches.');
   });
 
   $('downloadPng').addEventListener('click', function () {
     var c = current();
     var cv = document.createElement('canvas');
     OS.render.draw(cv, c.cmds, { colorFor: c.colorFor, width: 2400, maxHeight: 2400, dpr: 1 });
-    cv.toBlob(function (blob) { download(blob, (ui.viewer ? ui.viewer.name.replace(/\.dst$/i, '') : fileBase()) + '.png'); }, 'image/png');
+    cv.toBlob(function (blob) { UI.download(blob, (ui.viewer ? ui.viewer.name.replace(/\.[^.]+$/, '') : fileBase()) + '.png'); }, 'image/png');
+  });
+
+  $('downloadSheet').addEventListener('click', function () {
+    if (ui.viewer) { toast('Close the viewer to make a sheet for your own design.'); return; }
+    regenerate();
+    var r = ui.result, s = OS.dst.stats(r.cmds);
+    var fab = state.fabric === 'mine' ? 'My machine' : (OS.tools.FABRICS[state.fabric] || {}).label || 'Custom';
+    var notes = [];
+    if (isShapes()) {
+      notes.push('Fabric settings: ' + fab + ' — satin density ' + state.shapes.density + ' mm, fill spacing ' + state.shapes.tatamiSpacing +
+        ' mm, pull comp ' + state.shapes.pullComp + ' mm, underlay ' + state.shapes.underlayType + (state.shapes.knockdown ? ', knockdown' : '') + '.');
+    }
+    notes.push('Trims: ' + state.stitch.trimJumps + ' jumps per trim (DST). Hoop check: ' + (state.hoop === 'none' ? 'off' : state.hoop.replace('x', ' × ') + ' mm') + '.');
+    var cv = document.createElement('canvas');
+    OS.tools.operatorSheet(cv, {
+      title: state.name || 'Design',
+      file: fileBase() + '.' + formatExt(state.exportFormat),
+      format: OS.formats.FORMATS[state.exportFormat].label,
+      stats: s,
+      blocks: r.blocks.map(function (b) {
+        var t = state.threads[b.thread] || {};
+        return { hex: t.hex || '#333333', label: b.label, code: t.code || '' };
+      }),
+      cmds: r.cmds,
+      colorFor: current().colorFor,
+      notes: notes
+    });
+    cv.toBlob(function (blob) { UI.download(blob, fileBase() + '-sheet.png'); }, 'image/png');
   });
 
   $('saveProject').addEventListener('click', function () {
-    download(new Blob([JSON.stringify(state, null, 1)], { type: 'application/json' }), fileBase() + '.openstitch.json');
+    UI.download(new Blob([JSON.stringify(state, null, 1)], { type: 'application/json' }), fileBase() + '.openstitch.json');
   });
 
   $('openProject').addEventListener('change', function (e) {
@@ -631,28 +489,61 @@
   });
 
   $('resetAll').addEventListener('click', function () {
-    if (!confirmInline('Reset everything to the example design?')) return;
-    state = OS.generator.defaults();
+    if (!UI.confirmInline('Reset everything to the example designs?')) return;
+    state = fresh();
     refreshAll();
   });
 
-  /* ---------- DST viewer ---------- */
+  /* ---------- machine test ---------- */
+
+  function calibrationDesign() {
+    var c = OS.tools.calibration(state, $('calSize').value);
+    var r = OS.shapes.generate(c.project);
+    return { result: r, legend: c.legend, colors: r.blocks.map(function (b) { return (state.threads[b.thread] || {}).hex; }) };
+  }
+
+  $('calLegend').innerHTML = OS.tools.calibration(state, 'standard').legend.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('');
+
+  $('calPreview').addEventListener('click', function () {
+    var d = calibrationDesign();
+    showViewer('Machine test (' + $('calSize').value + ')', d.result.cmds, d.colors);
+  });
+  $('calDownload').addEventListener('click', function () {
+    var d = calibrationDesign();
+    var name = 'open-stitch-test-' + $('calSize').value + '.' + formatExt(state.exportFormat);
+    UI.download(new Blob([exportBytes(d.result.cmds, d.colors, 'MACHINE TEST')], { type: 'application/octet-stream' }), name);
+  });
+  $('saveMine').addEventListener('click', function () {
+    var mine = { trimJumps: state.stitch.trimJumps };
+    SHAPE_SETTINGS.forEach(function (k) { mine[k] = state.shapes[k]; });
+    state.customFabric = mine;
+    state.fabric = 'mine';
+    fillFabrics();
+    changed();
+    toast('Saved as "My machine". Pick it under Fabric any time.');
+  });
+
+  /* ---------- viewer ---------- */
+
+  function showViewer(name, cmds, colors) {
+    ui.viewer = { name: name, cmds: cmds, colors: colors || null };
+    $('viewerName').textContent = name;
+    $('viewerBar').hidden = false;
+    var s = OS.dst.stats(cmds);
+    var blocks = [];
+    for (var i = 0; i < s.colors; i++) blocks.push({ label: 'Colour ' + (i + 1), hex: (colors && colors[i]) || VIEWER_COLORS[i % VIEWER_COLORS.length] });
+    $('simRange').max = s.stitches; $('simRange').value = s.stitches;
+    showStats(s, blocks);
+    drawPreview();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
 
   $('openDst').addEventListener('change', function (e) {
     var f = e.target.files[0];
     if (!f) return;
     f.arrayBuffer().then(function (buf) {
-      var d = OS.dst.decode(buf);
-      ui.viewer = { name: f.name, cmds: d.cmds };
-      $('viewerName').textContent = f.name + (d.label ? ' (' + d.label + ')' : '');
-      $('viewerBar').hidden = false;
-      var s = OS.dst.stats(d.cmds);
-      var blocks = [];
-      for (var i = 0; i < s.colors; i++) blocks.push({ label: 'Colour ' + (i + 1), hex: VIEWER_COLORS[i % VIEWER_COLORS.length] });
-      $('simRange').max = s.stitches; $('simRange').value = s.stitches;
-      showStats(s, blocks);
-      drawPreview();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      var d = OS.formats.read(f.name, buf);
+      showViewer(f.name + (d.label ? ' (' + d.label + ')' : ''), d.cmds, d.colors);
     }).catch(function (err) { toast('Could not read that file: ' + err.message); });
     e.target.value = '';
   });
@@ -684,15 +575,30 @@
     })(start);
   });
 
+  /* ---------- keyboard and resize ---------- */
+
+  $('undoBtn').addEventListener('click', undo);
+  $('redoBtn').addEventListener('click', redo);
+  document.addEventListener('keydown', function (e) {
+    var tag = (e.target && e.target.tagName) || '';
+    var typing = /INPUT|TEXTAREA|SELECT/.test(tag) || (e.target && e.target.isContentEditable);
+    var mod = e.ctrlKey || e.metaKey;
+    if (mod && !typing && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+    if (mod && !typing && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return; }
+    if (typing || !isShapes() || ui.viewer) return;
+    OS.shapeEditor.key(e);
+  });
+
   var resizeTimer;
   window.addEventListener('resize', function () {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(function () { drawMotif(); drawPreview(); }, 120);
+    resizeTimer = setTimeout(function () { OS.motifEditor.draw(); drawPreview(); }, 120);
   });
 
   /* ---------- start ---------- */
+
   var editorReady = false;
-  OS.shapeEditor.init({
+  var api = {
     state: function () { return state; },
     result: function () { return ui.viewer ? null : ui.result; },
     transform: function () { return ui.transform || { scale: 1, ox: 0, oy: 0 }; },
@@ -700,14 +606,21 @@
     redraw: drawPreview,
     regenerateNow: regenerate,
     changed: changed,
+    threadsChanged: renderThreadWidgets,
     toast: toast,
-    esc: escapeHtml
-  });
+    esc: esc,
+    maxThreads: MAX_THREADS
+  };
+  OS.motifEditor.init(api);
+  OS.shapeEditor.init(api);
   editorReady = true;
-  fillPresets();
+  fillFabrics();
   bindForm();
+  syncExportLabel();
   applyMode();
   renderThreadWidgets();
-  drawMotif();
+  OS.motifEditor.draw();
   regenerate();
+  recordHistory(true);
+  syncUndo();
 })();
