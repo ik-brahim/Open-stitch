@@ -455,6 +455,14 @@
           <label class="field">File name <input id="exportName" spellcheck="false"></label>
         </div>
       </div>
+      <section class="split-box" id="splitBox" hidden>
+        <h3>Sew it in several hoopings</h3>
+        <p class="hint" id="splitText"></p>
+        <canvas id="splitPreview" role="img" aria-label="Where the design is split"></canvas>
+        <label class="check"><input type="checkbox" id="splitMarks" checked> Registration marks to line up each hooping</label>
+        <p class="hint">The zip holds one machine file and one operator sheet per hooping, plus an overview picture.</p>
+        <button class="btn primary" id="splitDownload"><svg class="ic"><use href="#i-export"/></svg>Download all hoopings (.zip)</button>
+      </section>
     </div>
     <footer class="dlg-foot">
       <button class="btn" id="downloadPng"><svg class="ic"><use href="#i-image"/></svg>Picture</button>
@@ -512,7 +520,7 @@
       <button class="ibtn" data-close aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
     </header>
     <div class="dlg-body">
-      <div class="row">
+      <div class="row version-form">
         <label class="field grow">Name <input id="versionName" maxlength="40" placeholder="e.g. Before changing colours"></label>
         <button class="btn primary" id="saveVersion"><svg class="ic"><use href="#i-history"/></svg>Save this version</button>
       </div>
@@ -576,6 +584,7 @@
   <script src="js/svg-import.js"></script>
   <script src="js/tools.js"></script>
   <script src="js/templates.js"></script>
+  <script src="js/split.js"></script>
   <script src="js/render.js"></script>
   <script src="js/ui-common.js"></script>
   <script src="js/motif-editor.js"></script>

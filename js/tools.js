@@ -21,7 +21,7 @@
     var small = size === 'small';
     var tj = state.stitch.trimJumps == null ? 3 : state.stitch.trimJumps;
 
-    function label(text, x, y, h) { els.push(mk('text', { text: text, x: x, y: y, size: h || (small ? 3 : 4), width: 0.5, stitch: 'run', thread: B })); }
+    function label(text, x, y, h) { els.push(mk('text', { text: t(text), x: x, y: y, size: h || (small ? 3 : 4), width: 0.5, stitch: 'run', thread: B })); }
     function bar(x, y, len, o) {
       els.push(mk('curve', Object.assign({ x: x, y: y, ctrl: [[0, -len / 2], [0, len / 2]], width: 5, stitch: 'satin', taper: false, thread: A }, o)));
     }
@@ -55,7 +55,7 @@
       els.push(mk('spiral', { x: 58, y: 15, size: 24, width: 3, stitch: 'satin', turns: 1.6, taper: false, thread: A }));
       label('CURVES', 58, 32);
       [-60, -40, -20].forEach(function (x) { els.push(mk('ring', { x: x, y: 45, size: 7, width: 1.6, stitch: 'satin', thread: A })); });
-      label('TRIMS (' + tj + ' JUMPS)', -40, 55);
+      label(t('TRIMS ({n} JUMPS)', { n: tj }), -40, 55);
       els.push(mk('text', { text: 'Abc 123', x: 30, y: 48, size: 8, width: 1.1, stitch: 'satin', thread: A }));
       label('TEXT 8 mm', 30, 55);
     } else {
@@ -78,7 +78,7 @@
       });
       els.push(mk('spiral', { x: 30, y: 6, size: 16, width: 2.5, stitch: 'satin', turns: 1.5, taper: false, thread: A }));
       [-30, -15, 0].forEach(function (x) { els.push(mk('ring', { x: x, y: 30, size: 6, width: 1.5, stitch: 'satin', thread: A })); });
-      label('TRIMS ' + tj, 26, 31);
+      label(t('TRIMS {n}', { n: tj }), 26, 31);
     }
 
     legend.push(

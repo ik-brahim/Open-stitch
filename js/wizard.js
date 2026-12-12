@@ -148,7 +148,7 @@
         fit = (s.width <= hw[0] && s.height <= hw[1]) || (s.width <= hw[1] && s.height <= hw[0]);
       }
       var warns = [];
-      if (!fit) warns.push(t('It is {w} × {h} mm: too big for your {fw} × {fh} mm frame. Go back and make it smaller.', { w: s.width.toFixed(0), h: s.height.toFixed(0), fw: hw[0], fh: hw[1] }));
+      if (!fit) warns.push(t('It is {w} × {h} mm: too big for your {fw} × {fh} mm frame. Go back and make it smaller, or export it in several hoopings from the editor.', { w: s.width.toFixed(0), h: s.height.toFixed(0), fw: hw[0], fh: hw[1] }));
       if (!s.stitches) warns.push(t('The design is empty.'));
       body.innerHTML = '<div class="custom-grid"><canvas id="wzPreview"></canvas><div>' +
         '<div class="summary">' +

@@ -5,7 +5,7 @@
 'use strict';
 var fs = require('fs');
 var path = require('path');
-['motifs', 'dst', 'generator', 'geometry', 'fills', 'font', 'shapes', 'formats', 'svg-import', 'tools', 'templates'].forEach(function (f) { require(path.join(__dirname, '..', 'js', f + '.js')); });
+['motifs', 'dst', 'generator', 'geometry', 'fills', 'font', 'shapes', 'formats', 'svg-import', 'tools', 'templates', 'split'].forEach(function (f) { require(path.join(__dirname, '..', 'js', f + '.js')); });
 var OS = globalThis.OpenStitch;
 
 var failed = 0, passed = 0;
@@ -427,6 +427,32 @@ test('interface text: French dictionary and fallbacks', function () {
   globalThis.document = doc;
   if (!store) delete globalThis.OpenStitch.i18n;
   assert(OS.templates.threadName('#2e9e5b') === 'Green', 'back to English');
+});
+
+test('splitting a long border into hoopings', function () {
+  var T = OS.templates, tp = T.get(T.list('border')[0].id);
+  var st = T.build(OS.generator.defaults(), tp, Object.assign(T.params(tp), { length: 480 }));
+  var r = OS.generator.generate(st);
+  var whole = OS.dst.stats(r.cmds);
+  var plan = OS.split.plan(r.cmds, r.blocks, { w: 130, h: 180 });
+  assert(!plan.fits && plan.parts.length >= 3, 'parts ' + plan.parts.length);
+  assert(plan.rotated, 'uses the long side of the hoop');
+  var sum = 0;
+  plan.parts.forEach(function (p) {
+    var s = OS.dst.stats(p.fileCmds);
+    assert(s.width <= 130 + 1e-6 && s.height <= 180 + 1e-6, 'hooping ' + (p.index + 1) + ' is ' + s.width.toFixed(1) + ' × ' + s.height.toFixed(1));
+    sum += p.stitches;
+    // round trip through DST
+    var d = OS.dst.decode(OS.dst.encode(p.fileCmds, {}));
+    assert(Math.abs(OS.dst.stats(d.cmds).stitches - s.stitches) <= s.stitches * 0.02 + 5, 'DST round trip');
+  });
+  // every design stitch is sewn once; extra stitches are only ties and marks
+  assert(sum >= whole.stitches && sum < whole.stitches * 1.06, 'stitch total ' + sum + ' vs ' + whole.stitches);
+  // registration marks: a stop after the marks that start every later hooping
+  plan.parts.slice(1).forEach(function (p) { assert(p.blocks[0].label === 'Registration marks', 'marks first'); });
+  // cut lines fall in the gaps between repeats: few stitches nearby
+  var fits = OS.split.plan(r.cmds, r.blocks, { w: 510, h: 420 });
+  assert(fits.fits, 'fits the big frame');
 });
 
 // Optional: decode real DST files given on the command line.

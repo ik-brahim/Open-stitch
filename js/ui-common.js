@@ -59,31 +59,46 @@
     });
   }
 
-  // Minimal ZIP (stored, no compression) holding one file.
-  function zipStore(name, data) {
-    var crcTable = zipStore.t || (zipStore.t = (function () {
+  // Minimal ZIP (stored, no compression).
+  function crc32(data) {
+    var tb = crc32.t || (crc32.t = (function () {
       var t = new Uint32Array(256);
       for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
       return t;
     })());
     var crc = 0xFFFFFFFF;
-    for (var i = 0; i < data.length; i++) crc = crcTable[(crc ^ data[i]) & 0xFF] ^ (crc >>> 8);
-    crc = (crc ^ 0xFFFFFFFF) >>> 0;
-    var fname = new TextEncoder().encode(name);
-    var local = new DataView(new ArrayBuffer(30));
-    local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true);
-    local.setUint32(14, crc, true); local.setUint32(18, data.length, true); local.setUint32(22, data.length, true);
-    local.setUint16(26, fname.length, true);
-    var central = new DataView(new ArrayBuffer(46));
-    central.setUint32(0, 0x02014b50, true); central.setUint16(4, 20, true); central.setUint16(6, 20, true);
-    central.setUint32(16, crc, true); central.setUint32(20, data.length, true); central.setUint32(24, data.length, true);
-    central.setUint16(28, fname.length, true);
-    var centralOffset = 30 + fname.length + data.length;
-    var end = new DataView(new ArrayBuffer(22));
-    end.setUint32(0, 0x06054b50, true); end.setUint16(8, 1, true); end.setUint16(10, 1, true);
-    end.setUint32(12, 46 + fname.length, true); end.setUint32(16, centralOffset, true);
-    return new Blob([local, fname, data, central, fname, end], { type: 'application/zip' });
+    for (var i = 0; i < data.length; i++) crc = tb[(crc ^ data[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
   }
+  // files: [{ name, data: Uint8Array }]
+  function zipFiles(files) {
+    var parts = [], central = [], offset = 0, centralSize = 0;
+    var now = new Date();
+    var dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+    var dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    files.forEach(function (f) {
+      var fname = new TextEncoder().encode(f.name), data = f.data, crc = crc32(data);
+      var local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true);
+      local.setUint16(10, dosTime, true); local.setUint16(12, dosDate, true);
+      local.setUint32(14, crc, true); local.setUint32(18, data.length, true); local.setUint32(22, data.length, true);
+      local.setUint16(26, fname.length, true);
+      var c = new DataView(new ArrayBuffer(46));
+      c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
+      c.setUint16(12, dosTime, true); c.setUint16(14, dosDate, true);
+      c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true);
+      c.setUint16(28, fname.length, true); c.setUint32(42, offset, true);
+      parts.push(local, fname, data);
+      central.push(c, fname);
+      offset += 30 + fname.length + data.length;
+      centralSize += 46 + fname.length;
+    });
+    var end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+    end.setUint32(12, centralSize, true); end.setUint32(16, offset, true);
+    return new Blob(parts.concat(central, [end]), { type: 'application/zip' });
+  }
+  function zipStore(name, data) { return zipFiles([{ name: name, data: data }]); }
 
   function plainDownload(blob, name) {
     var a = document.createElement('a');
@@ -121,6 +136,6 @@
 
   window.OpenStitch.ui = {
     $: $, esc: escapeHtml, toast: toast, confirmInline: confirmInline,
-    download: download, zipStore: zipStore, num: num, chk: chk, sel: sel
+    download: download, zipStore: zipStore, zipFiles: zipFiles, num: num, chk: chk, sel: sel
   };
 })();

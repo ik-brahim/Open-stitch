@@ -165,9 +165,16 @@
 
   function versionsKey(id) { return 'openstitch.v.' + id; }
   function versions(id) { try { return JSON.parse(localStorage.getItem(versionsKey(id || currentId)) || '[]'); } catch (e) { return []; } }
-  function addVersion(name, snapshot) {
-    var list = versions();
-    list.unshift({ name: name, time: Date.now(), state: snapshot || JSON.parse(JSON.stringify(state)) });
+  function addVersion(name, snapshot, exported) {
+    var list = versions(), snap = snapshot || JSON.parse(JSON.stringify(state));
+    // exporting the same design in several formats keeps one version
+    if (exported && list[0] && list[0].exported && JSON.stringify(list[0].state) === JSON.stringify(snap)) {
+      if (list[0].files.indexOf(exported) < 0) list[0].files.push(exported);
+      list[0].name = t('Exported {file}', { file: list[0].files.join(', ') });
+      list[0].time = Date.now();
+    } else {
+      list.unshift({ name: name, time: Date.now(), state: snap, exported: !!exported, files: exported ? [exported] : [] });
+    }
     try { localStorage.setItem(versionsKey(currentId), JSON.stringify(list.slice(0, 30))); } catch (e) { toast(t('Could not save the version: browser storage is full or blocked.')); }
   }
   function openHistory() {
@@ -347,7 +354,7 @@
       var fits = (s.width <= hw[0] && s.height <= hw[1]) || (s.width <= hw[1] && s.height <= hw[0]);
       fitHtml = '<span class="' + (fits ? 'fit-ok' : 'fit-bad') + '">' + (fits ? '✓ ' + t('fits') + ' ' : '✕ ' + t('too big for') + ' ') + hw[0] + ' × ' + hw[1] + '</span>';
       warn.hidden = fits || ui.paint;
-      if (!fits) warn.textContent = t('Too big for the {w} × {h} mm frame. Make it smaller or pick another frame in the Machine tab.', { w: hw[0], h: hw[1] });
+      if (!fits) warn.textContent = t('Too big for the {w} × {h} mm frame. Make it smaller, pick another frame in the Machine tab, or export it in several hoopings.', { w: hw[0], h: hw[1] });
     } else warn.hidden = true;
     $('stats').innerHTML =
       '<span><b>' + s.width.toFixed(1) + ' × ' + s.height.toFixed(1) + '</b> mm</span>' +
@@ -672,12 +679,17 @@
     if (!st.stitches) { toast(t('The design is empty.')); return; }
     var name = nameOverride || (fileBase(s.name) + '.' + formatExt(s.exportFormat));
     UI.download(new Blob([exportBytes(s, result.cmds, colorsOf(s, result))], { type: 'application/octet-stream' }), name);
-    if (s === state) addVersion(t('Exported {file}', { file: name }));
+    if (s === state) addVersion(t('Exported {file}', { file: name }), null, name);
     $('exportHint').hidden = true; ui.hintDone = true;
     if (!window.claude) toast(t('Saved {file} — {n} stitches.', { file: name, n: st.stitches.toLocaleString() }));
   }
 
   function exportSheet(s, result) {
+    sheetCanvas(s, result).toBlob(function (blob) { UI.download(blob, fileBase(s.name) + '-sheet.png'); }, 'image/png');
+  }
+
+  function sheetCanvas(s, result, o) {
+    o = o || {};
     var st = OS.dst.stats(result.cmds);
     var fab = t(s.fabric === 'mine' ? 'My machine' : (OS.tools.FABRICS[s.fabric] || {}).label || 'Custom');
     var notes = [];
@@ -690,11 +702,12 @@
     notes.push(t('Start point: {o}. Trims: {j} jumps (DST). Frame: {f}.', {
       o: t(s.stitch.origin === 'top-center' ? 'top centre' : 'centre'), j: s.stitch.trimJumps,
       f: s.hoop === 'none' ? t('not checked') : s.hoop.replace('x', ' × ') + ' mm' }));
+    if (o.notes) notes = o.notes.concat(notes);
     var cv = document.createElement('canvas');
     var blocks = result.blocks;
     OS.tools.operatorSheet(cv, {
-      title: s.name || t('Design'),
-      file: fileBase(s.name) + '.' + formatExt(s.exportFormat),
+      title: o.title || s.name || t('Design'),
+      file: o.file || fileBase(s.name) + '.' + formatExt(s.exportFormat),
       format: t(OS.formats.FORMATS[s.exportFormat].label),
       stats: st,
       blocks: blocks.map(function (b) {
@@ -705,8 +718,109 @@
       colorFor: function (i) { var b = blocks[i]; return (b && s.threads[b.thread] && s.threads[b.thread].hex) || '#333'; },
       notes: notes
     });
-    cv.toBlob(function (blob) { UI.download(blob, fileBase(s.name) + '-sheet.png'); }, 'image/png');
+    return cv;
   }
+
+  /* ---------- several hoopings ---------- */
+
+  function hoopSize(s) { return s.hoop === 'none' ? null : s.hoop.split('x').map(Number); }
+  function splitPlan() {
+    var hw = hoopSize(state);
+    if (!hw) return null;
+    var key = JSON.stringify([state.hoop, $('splitMarks').checked, ui.result.cmds.length, OS.dst.stats(ui.result.cmds).stitches, hist.last && hist.last.length]);
+    if (ui.split && ui.split.key === key) return ui.split.plan;
+    var plan = OS.split.plan(ui.result.cmds, ui.result.blocks, {
+      w: hw[0], h: hw[1], marks: $('splitMarks').checked, trimOver: state.stitch.trimOver
+    });
+    ui.split = { key: key, plan: plan };
+    return plan;
+  }
+  function drawSplit(cv, plan, w, h, dpr) {
+    var hw = hoopSize(state);
+    var fw0 = plan.rotated ? hw[1] : hw[0], fh0 = plan.rotated ? hw[0] : hw[1];
+    var view = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    plan.parts.forEach(function (p) {
+      var cx = (p.bounds.minX + p.bounds.maxX) / 2, cy = (p.bounds.minY + p.bounds.maxY) / 2;
+      view.minX = Math.min(view.minX, cx - fw0 / 2); view.maxX = Math.max(view.maxX, cx + fw0 / 2);
+      view.minY = Math.min(view.minY, cy - fh0 / 2 - 8); view.maxY = Math.max(view.maxY, cy + fh0 / 2);
+    });
+    OS.render.draw(cv, ui.result.cmds, {
+      colorFor: current().colorFor, width: w, height: h, pad: 10, fabric: cssVar('--fabric') || '#f7f4ee', realistic: true, dpr: dpr, view: view,
+      overlay: function (ctx, X, Y, scale) {
+        var b = plan.bounds;
+        ctx.save();
+        ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = '#d0452f';
+        plan.xs.forEach(function (x) { ctx.beginPath(); ctx.moveTo(X(x), Y(b.minY) - 10); ctx.lineTo(X(x), Y(b.maxY) + 10); ctx.stroke(); });
+        plan.ys.forEach(function (y) { ctx.beginPath(); ctx.moveTo(X(b.minX) - 10, Y(y)); ctx.lineTo(X(b.maxX) + 10, Y(y)); ctx.stroke(); });
+        ctx.setLineDash([]);
+        var fw = plan.rotated ? hw[1] : hw[0], fh = plan.rotated ? hw[0] : hw[1];
+        plan.parts.forEach(function (p, i) {
+          var cx = (p.bounds.minX + p.bounds.maxX) / 2, cy = (p.bounds.minY + p.bounds.maxY) / 2;
+          ctx.strokeStyle = 'rgba(40,90,200,.55)'; ctx.lineWidth = 1;
+          ctx.strokeRect(X(cx - fw / 2), Y(cy - fh / 2), fw * scale, fh * scale);
+          ctx.strokeStyle = '#285ac8'; ctx.lineWidth = 1.5;
+          p.marks.forEach(function (m) {
+            var a = OS.split.MARK;
+            ctx.beginPath(); ctx.moveTo(X(m[0] - a), Y(m[1])); ctx.lineTo(X(m[0] + a), Y(m[1]));
+            ctx.moveTo(X(m[0]), Y(m[1] - a)); ctx.lineTo(X(m[0]), Y(m[1] + a)); ctx.stroke();
+          });
+          var r = 11, by = Math.max(Y(cy - fh / 2) + r + 4, Y(p.bounds.minY) - r - 6);
+          ctx.fillStyle = '#285ac8'; ctx.beginPath(); ctx.arc(X(cx), by, r, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#fff'; ctx.font = '600 13px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(String(i + 1), X(cx), by);
+        });
+        ctx.restore();
+      }
+    });
+  }
+  function showSplit(fits, s) {
+    var box = $('splitBox');
+    var plan = !fits && s.stitches ? splitPlan() : null;
+    box.hidden = !plan;
+    if (!plan) return;
+    if (!plan.parts.length) {
+      $('splitText').textContent = plan.fits ? '' : t('Even split into hoopings, this design is too big for the frame. Pick a bigger frame or make it smaller.');
+      $('splitDownload').disabled = true; $('splitPreview').hidden = true;
+      return;
+    }
+    $('splitDownload').disabled = false; $('splitPreview').hidden = false;
+    $('splitText').textContent = t('It can be sewn in {n} hoopings, split where the fewest stitches cross.', { n: plan.parts.length }) +
+      (plan.rotated ? ' ' + t('Each file is turned a quarter turn to use the long side of the hoop.') : '');
+    requestAnimationFrame(function () {
+      var cv = $('splitPreview'), r = cv.getBoundingClientRect();
+      drawSplit(cv, plan, r.width || 520, 170, Math.max(2, window.devicePixelRatio || 1));
+    });
+  }
+  $('splitMarks').addEventListener('change', function () { showSplit(false, OS.dst.stats(ui.result.cmds)); });
+  $('splitDownload').addEventListener('click', function () {
+    var plan = splitPlan();
+    if (!plan || !plan.parts.length) return;
+    var s = state, n = plan.parts.length, base = fileBase(s.name), ext = formatExt(s.exportFormat);
+    var files = [], pending = [];
+    var B = plan.bounds;
+    plan.parts.forEach(function (p, i) {
+      var fname = base + '_' + (i + 1) + 'of' + n + '.' + ext;
+      var res = { cmds: p.fileCmds, blocks: p.blocks };
+      files.push({ name: fname, data: exportBytes(s, p.fileCmds, colorsOf(s, res), (s.name || 'OpenStitch') + ' ' + (i + 1) + '/' + n) });
+      var notes = [t('Hooping {i} of {n}. Hoop centre: {x} mm from the left and {y} mm from the top of the whole design.', {
+        i: i + 1, n: n,
+        x: ((p.bounds.minX + p.bounds.maxX) / 2 - B.minX).toFixed(0),
+        y: ((p.bounds.minY + p.bounds.maxY) / 2 - B.minY).toFixed(0) })];
+      if (i > 0 && p.blocks[0] && p.blocks[0].label === 'Registration marks') notes.push(t('The machine first sews the registration marks, then stops: check that they sit on the marks from the previous hooping before you go on.'));
+      if (i < n - 1 && p.blocks[p.blocks.length - 1].label === 'Registration marks') notes.push(t('The last colour stop sews the marks for the next hooping. Pull the marks out once everything is sewn.'));
+      if (plan.rotated) notes.push(t('The design is turned a quarter turn in this file.'));
+      var cv = sheetCanvas(s, res, { title: (s.name || t('Design')) + ' — ' + t('hooping {i} of {n}', { i: i + 1, n: n }), file: fname, notes: notes });
+      pending.push(new Promise(function (ok) { cv.toBlob(function (b) { b.arrayBuffer().then(function (buf) { ok({ name: base + '_' + (i + 1) + 'of' + n + '-sheet.png', data: new Uint8Array(buf) }); }); }, 'image/png'); }));
+    });
+    var ov = document.createElement('canvas');
+    drawSplit(ov, plan, 1600, 700, 1);
+    pending.push(new Promise(function (ok) { ov.toBlob(function (b) { b.arrayBuffer().then(function (buf) { ok({ name: base + '-hoopings.png', data: new Uint8Array(buf) }); }); }, 'image/png'); }));
+    Promise.all(pending).then(function (extra) {
+      UI.download(UI.zipFiles(files.concat(extra)), base + '-hoopings.zip');
+      addVersion(t('Exported {file}', { file: base + '-hoopings.zip' }), null, base + '-hoopings.zip');
+      if (!window.claude) toast(t('Saved {file} — {n} hoopings.', { file: base + '-hoopings.zip', n: n }));
+    });
+  });
 
   function openExport() {
     if (ui.viewer) { toast(t('Close the viewer to export your own design.')); return; }
@@ -729,6 +843,7 @@
     $('exportFormat').value = state.exportFormat;
     $('exportName').value = fileBase() + '.' + formatExt(state.exportFormat);
     $('exportDlg').showModal();
+    showSplit(fits, s);
     requestAnimationFrame(function () {
       var cv = $('exportThumb'), r = cv.getBoundingClientRect();
       OS.render.draw(cv, ui.result.cmds, { colorFor: current().colorFor, width: r.width || 300, height: r.height || 225, pad: 10, fabric: cssVar('--fabric'), realistic: true, dpr: Math.max(2, window.devicePixelRatio || 1) });
@@ -740,6 +855,7 @@
     state.exportFormat = $('exportFormat').value;
     $('exportName').value = fileBase($('exportName').value.replace(/\.[^.]+$/, '')) + '.' + formatExt(state.exportFormat);
     save(); showCurrentStats();
+    ui.split = null;
   });
   $('downloadDst').addEventListener('click', function () {
     var name = $('exportName').value.trim() || (fileBase() + '.' + formatExt(state.exportFormat));
