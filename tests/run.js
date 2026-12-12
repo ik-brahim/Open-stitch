@@ -468,6 +468,32 @@ test('lettering: kerning pulls AV and To together, styles differ', function () {
   });
 });
 
+test('SVG import: non-zero fill rule and clip paths', function () {
+  var circle = function (cx, cy, r, dir) { var o = []; for (var i = 0; i < 48; i++) { var t = dir * i / 48 * Math.PI * 2; o.push([cx + r * Math.cos(t), cy + r * Math.sin(t)]); } return o; };
+  var I = OS.svgImport;
+  // two overlapping circles drawn the same way: both filled, overlap too
+  var g = I.nonzeroGroups([circle(0, 0, 10, 1), circle(12, 0, 10, 1)]);
+  assert(g.length === 2 && g[0].length === 1 && g[1].length === 1, 'two shapes: ' + JSON.stringify(g.map(function (x) { return x.length; })));
+  // a hole drawn the other way stays a hole; one drawn the same way is filled
+  var h = I.nonzeroGroups([circle(0, 0, 20, 1), circle(0, 0, 8, -1)]);
+  assert(h.length === 1 && h[0].length === 2, 'ring with a hole');
+  var f = I.nonzeroGroups([circle(0, 0, 20, 1), circle(0, 0, 8, 1)]);
+  assert(f.length === 1 && f[0].length === 1, 'same-direction inner ring is filled');
+  // an island inside a hole is its own shape
+  var isl = I.nonzeroGroups([circle(0, 0, 20, 1), circle(0, 0, 12, -1), circle(0, 0, 5, 1)]);
+  assert(isl.length === 2, 'island');
+  var els = I.toElements([{ subpaths: [circle(0, 0, 10, 1), circle(12, 0, 10, 1)], fill: '#cc0000', rule: 'nonzero' }], { width: 40, threads: [{ hex: '#cc0000', name: 'Red' }] }).elements;
+  assert(els.length === 2, 'two elements from one path');
+  // clipping a big square fill to a smaller square
+  var sq = function (a) { return [[-a, -a], [a, -a], [a, a], [-a, a]]; };
+  var c = I.applyClip({ subpaths: [sq(20)], fill: '#000' }, sq(5));
+  var bb = OS.geometry.bounds(c.subpaths);
+  assert(Math.abs(bb.maxX - 5) < 1e-6 && Math.abs(bb.minY + 5) < 1e-6, 'clipped to the clip square');
+  assert(I.applyClip({ subpaths: [sq(2).map(function (p) { return [p[0] + 50, p[1]]; })], fill: '#000' }, sq(5)) === null, 'fully clipped away');
+  var line = I.applyClip({ subpaths: [[[-20, 0], [-10, 0], [0, 0], [10, 0], [20, 0]]], stroke: '#000' }, sq(12));
+  assert(line.subpaths.length === 1 && line.subpaths[0].length === 3, 'line kept inside');
+});
+
 test('splitting a long border into hoopings', function () {
   var T = OS.templates, tp = T.get(T.list('border')[0].id);
   var st = T.build(OS.generator.defaults(), tp, Object.assign(T.params(tp), { length: 480 }));
