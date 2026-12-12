@@ -51,7 +51,17 @@ The default profile was read from the DST files the project started with:
 
 Other profiles: generic commercial multi-needle, Brother/Baby Lock (PES, 130 × 180), Janome (JEF, 140 × 200), Bernina (EXP, 145 × 255).
 
-> **Versions.** `release/v2` is the frozen version 2. `v3-dev` is version 3, `v4-dev` version 4. Version 5 (canvas editing, French, version history) is developed on `v5-dev`.
+> **Versions.** `release/v2` is the frozen version 2. `v3-dev` is version 3, `v4-dev` version 4. Version 5 (canvas editing, French, version history) is on `v5-dev`; version 6 (several hoopings, kerning and lettering styles, better hidden-stitch handling, SVG fill rules and clip paths) on `v6-dev`.
+
+## Big designs: several hoopings (version 6)
+
+When a design is bigger than the frame chosen in the Machine tab, **Export** offers to sew it in several hoopings:
+
+- The cut lines go where the fewest stitches cross, so a border is split in the gap between two repeats.
+- Each stitch goes to the hooping that holds its middle, so satin meets along its own stitch ends rather than along a straight seam. Runs that were cut get tie stitches.
+- **Registration marks** (small crosses on the cut line) are sewn at the end of one hooping and at the start of the next, followed by a stop. Line the next hooping up on the marks already sewn, then pull the marks out at the end.
+- For home hoops, the design can be turned a quarter turn to use the long side of the hoop.
+- The zip holds one machine file per hooping, an operator sheet for each (with the hoop centre measured from the design's edges) and an overview picture.
 
 ## Before you sew: the machine test
 
@@ -78,11 +88,13 @@ Enter the best values in the **Machine** tab, then **Save current settings as "M
   - Fill (tatami) at any angle, with holes.
   - Satin fill, triple and running lines.
 - **Underlay**: none, centre run, zig-zag or edge run.
-- **Lettering**: a single-stroke font with capitals, lowercase, digits, punctuation and French accents (é è ê ë à â ç ô ù û î ï …). Text can be satin, triple or running stitch, with letter spacing, and can follow an **arc**.
+- **Lettering**: a single-stroke font with capitals, lowercase, digits, punctuation and French accents (é è ê ë à â ç ô ù û î ï …), in three styles: **Block**, **Serif** and **Italic**. Letter pairs such as AV, To and LT are **kerned** automatically. Text can be satin, triple or running stitch, with letter spacing, and can follow an **arc**.
 - **SVG import**:
   - Filled paths become fill shapes, with holes kept.
   - Strokes become satin or triple lines.
   - Colours are matched to your threads, or added as new threads.
+  - The SVG fill rule is followed: overlapping parts drawn the same way are all filled.
+  - Clip paths are applied, and gradient fills take the average of their colours.
   - Text in the SVG is skipped, and scripts in the file never run.
 - **Repeats**: around the centre, mirrored left/right, or in a row.
 - **Smarter sewing**:
@@ -174,6 +186,7 @@ js/fills.js           running, triple, satin column, split satin, tatami and sat
 js/font.js            single-stroke lettering font and text layout
 js/shapes.js          shape kinds, repeats, cut-under, knockdown, Shapes generator
 js/svg-import.js      SVG import
+js/split.js           splitting a design into several hoopings
 js/tools.js           machine test file, operator sheet, fabric presets
 js/templates.js       New design templates and machine profiles
 js/projects.js        My designs library (browser storage)
@@ -192,10 +205,10 @@ tests/ui_smoke.py     browser smoke test
 
 ## Known limitations
 
-- Travel stitches inside a fill can cross areas of the same fill that are already sewn. They're hidden by the matching colour, but they're not routed under unsewn areas the way commercial software does it.
-- Overlap is handled only for fills sewn under later shapes. Satin under satin is not cut.
-- The lettering font is a single monoline style. There is no kerning, and letters are joined by trims.
-- SVG import uses even-odd filling: overlapping sub-paths with the non-zero rule can come out with holes. Gradients, patterns and clip paths are ignored.
-- Design splitting for multi-hooping is not included yet.
+- Fill travel avoids fabric that is already sewn where it can, but the order of the fill rows is not changed to hide it completely, as commercial software can.
+- Hidden stitches are left out for fills and satin under later shapes; lettering under other shapes is sewn in full.
+- The lettering font is a single monoline design (Serif adds serifs, Italic slants it). There is no script font yet.
+- SVG clip paths are applied exactly when they are convex (rectangles, circles); with a concave clip path, whole shapes are kept or dropped. Patterns and masks are ignored.
+- Splitting into hoopings cuts along straight lines. It doesn't follow the outline of objects.
 
 Always test-sew a new design on scrap fabric first.

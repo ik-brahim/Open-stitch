@@ -2,13 +2,13 @@
  * Open Stitch — offline support. Serves the app from a cache and refreshes
  * the cache in the background, so the app opens without a connection.
  */
-var CACHE = 'openstitch-v5.0.0';
+var CACHE = 'openstitch-v6.0.0';
 var FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/favicon-32.png', 'icons/apple-touch-icon.png',
   'js/i18n.js', 'js/i18n-fr.js', 'js/colors.js',
   'js/motifs.js', 'js/dst.js', 'js/generator.js', 'js/geometry.js', 'js/fills.js', 'js/font.js', 'js/shapes.js',
-  'js/formats.js', 'js/svg-import.js', 'js/tools.js', 'js/templates.js', 'js/render.js', 'js/ui-common.js',
+  'js/formats.js', 'js/svg-import.js', 'js/tools.js', 'js/templates.js', 'js/split.js', 'js/render.js', 'js/ui-common.js',
   'js/motif-editor.js', 'js/shape-editor.js', 'js/projects.js', 'js/wizard.js', 'js/app.js'
 ];
 

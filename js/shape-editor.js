@@ -697,7 +697,7 @@
   }
 
   var GROUPS = [['band', 'Cross-stitch band'], ['shape', 'Shape & stitch'], ['fill', 'Fill'], ['outline', 'Outline'], ['position', 'Position'], ['repeat', 'Repeat']];
-  var STRING_KEYS = { stitch: 1, outline: 1, 'repeat.type': 1, text: 1, frameType: 1 };
+  var STRING_KEYS = { fontStyle: true, stitch: 1, outline: 1, 'repeat.type': 1, text: 1, frameType: 1 };
 
   function renderPanel() {
     var box = $('shapeProps');

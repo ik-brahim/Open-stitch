@@ -1,6 +1,6 @@
 {
   "name": "open-stitch",
-  "version": "5.0.0",
+  "version": "6.0.0",
   "description": "In-browser embroidery design generator: cross-stitch borders, shapes, lettering and SVG import, exporting DST, PES, EXP and JEF.",
   "private": true,
   "scripts": {

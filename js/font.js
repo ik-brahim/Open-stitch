@@ -176,7 +176,8 @@
         strokes.forEach(function (st) { st.forEach(function (p) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); }); });
         var off = minX < 0 ? -minX : 0;
         if (off) strokes = strokes.map(function (st) { return st.map(function (p) { return [p[0] + off, p[1]]; }); });
-        w = Math.max(w, maxX) + off;
+        // the right-hand serifs may reach into the gap; only the left ones push the letter over
+        w = w + off;
       }
     }
     if (style === 'italic') {

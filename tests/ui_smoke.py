@@ -113,6 +113,11 @@ async def main():
         await pg.click('#addShapes [data-kind=text]')
         await pg.fill('#sf_text', 'Open Stitch')
         await pg.wait_for_timeout(300)
+        st_block = await pg.inner_text('#stats')
+        await pg.select_option('#sf_fontStyle', 'serif')
+        await pg.wait_for_timeout(300)
+        check(await pg.inner_text('#stats') != st_block, 'lettering style changes the stitches')
+        await shot(pg, 'd2-serif-text')
         await pg.click('[data-tab=layers]')
         check('Open Stitch' in await pg.inner_text('#layerList'), 'text shape added')
         await pg.set_input_files('#svgFile', str(tmp / 'art.svg'))
@@ -231,6 +236,30 @@ async def main():
         await pg.click('.modes [data-set-mode=border]')
         await pg.wait_for_timeout(400)
         check('stitches' in await pg.inner_text('#stats'), 'border mode renders')
+
+        # a border too long for a home hoop: several hoopings
+        await pg.click('[data-tab=machine]')
+        await pg.select_option('#hoop', '130x180')
+        await pg.click('[data-tab=design]')
+        await pg.fill('#repeats', '12'); await pg.press('#repeats', 'Tab')
+        await pg.wait_for_timeout(300)
+        await pg.click('#exportBtn')
+        await pg.wait_for_timeout(600)
+        check(not await pg.locator('#splitBox').is_hidden(), 'export offers several hoopings')
+        await shot(pg, 'd6-hoopings')
+        async with pg.expect_download() as d:
+            await pg.click('#splitDownload')
+        dl = await d.value
+        zp = tmp / 'hoop.zip'
+        await dl.save_as(str(zp))
+        import zipfile
+        names = zipfile.ZipFile(zp).namelist()
+        n_files = len([n for n in names if n.lower().endswith('.dst')])
+        check(n_files >= 2 and len(names) == 2 * n_files + 1, f'hoopings zip: {n_files} machine files, sheets and overview')
+        await pg.click('#exportDlg [data-close]')
+        await pg.click('[data-tab=machine]')
+        await pg.select_option('#hoop', '510x420')
+        await pg.click('[data-tab=design]')
         await shot(pg, 'd6-border')
         await pg.click('#stageView [data-view=paint]')
         await pg.wait_for_timeout(300)
