@@ -3,7 +3,7 @@
 A free, in-browser **embroidery design app** with a professional editor. It makes machine files in **DST** (Tajima), **PES** (Brother / Baby Lock), **EXP** (Bernina / Melco) and **JEF** (Janome). Everything runs locally: no server, no account. It can be installed as an app and works offline.
 
 
-> **Run it on your own server:** see [DEPLOY.md](DEPLOY.md). One `docker compose up` serves the app behind a Cloudflare Tunnel, with production caching, security headers and offline support.
+> **Run it on your own server:** see [DEPLOY.md](DEPLOY.md). On a server that already runs a Cloudflare Tunnel, `./deploy/deploy.sh` adds the app to it (`stitch.unrealwire.com`); otherwise `docker compose --profile tunnel up -d` brings its own tunnel. Both use production caching, security headers and offline support.
 
 ## Easy and Expert
 

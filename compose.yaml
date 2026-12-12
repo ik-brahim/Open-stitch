@@ -1,7 +1,8 @@
 # Open Stitch behind a Cloudflare Tunnel.
 #
-#   cp .env.example .env      # paste your tunnel token
-#   docker compose up -d --build
+#   Server that already runs a tunnel:   ./deploy/deploy.sh
+#   Tunnel of its own:                   cp .env.example .env   # paste the token
+#                                        docker compose --profile tunnel up -d --build
 #
 # The web server publishes no port: only cloudflared can reach it, so the app
 # is reachable only through your Cloudflare hostname. See DEPLOY.md.
@@ -24,7 +25,10 @@ services:
     # ports:
     #   - "127.0.0.1:8080:8080"
 
+  # Only with `--profile tunnel`: a tunnel of its own. On a server that
+  # already runs cloudflared, use deploy/deploy.sh instead (see DEPLOY.md).
   cloudflared:
+    profiles: [tunnel]
     image: cloudflare/cloudflared:${CLOUDFLARED_VERSION:-latest}
     restart: unless-stopped
     command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 run

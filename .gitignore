@@ -4,3 +4,6 @@ dist/
 *.log
 deploy/cloudflared/*.json
 deploy/cloudflared/config.yml
+deploy/.state/
+deploy/.cf-api-token
+deploy/deploy.env

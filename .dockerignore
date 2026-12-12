@@ -6,3 +6,6 @@ tests
 deploy/cloudflared
 .env
 *.md
+deploy/.state
+deploy/.cf-api-token
+deploy/deploy.env
