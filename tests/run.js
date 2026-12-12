@@ -5,7 +5,7 @@
 'use strict';
 var fs = require('fs');
 var path = require('path');
-['motifs', 'dst', 'generator', 'geometry', 'fills', 'font', 'shapes', 'formats', 'svg-import', 'tools'].forEach(function (f) { require(path.join(__dirname, '..', 'js', f + '.js')); });
+['motifs', 'dst', 'generator', 'geometry', 'fills', 'font', 'shapes', 'formats', 'svg-import', 'tools', 'templates'].forEach(function (f) { require(path.join(__dirname, '..', 'js', f + '.js')); });
 var OS = globalThis.OpenStitch;
 
 var failed = 0, passed = 0;
@@ -42,30 +42,62 @@ test('header is 512 bytes with the right counts', function () {
 });
 
 test('every preset: each painted square gets both diagonals', function () {
-  Object.keys(OS.motifs.PRESETS).forEach(function (id) {
+  [true, false].forEach(function (split) { Object.keys(OS.motifs.PRESETS).forEach(function (id) {
     var p = OS.generator.defaults();
+    p.layout.split = split;
     p.motif = OS.motifs.build(id);
     p.outline.enabled = false;
     var r = OS.generator.generate(p);
     var s = p.layout.cell, g = r.grid;
     var segs = {};
     var prev = null;
+    // keys in half-square units, so split diagonals (two half stitches) count too
+    var h = s / 2;
     r.cmds.forEach(function (c) {
       if (c.t === 'stitch') {
         if (prev) {
-          var a = Math.round(prev[0] / s) + ',' + Math.round(prev[1] / s), b = Math.round(c.x / s) + ',' + Math.round(c.y / s);
+          var a = Math.round(prev[0] / h) + ',' + Math.round(prev[1] / h), b = Math.round(c.x / h) + ',' + Math.round(c.y / h);
           segs[a + '|' + b] = segs[b + '|' + a] = 1;
         }
         prev = [c.x, c.y];
       } else if (c.t === 'jump') prev = [c.x, c.y];
       else if (c.t === 'trim' || c.t === 'color') prev = null;
     });
+    var has = function (x0, y0, x1, y1) {
+      var full = segs[x0 + ',' + y0 + '|' + x1 + ',' + y1];
+      var mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+      return full || (segs[x0 + ',' + y0 + '|' + mx + ',' + my] && segs[mx + ',' + my + '|' + x1 + ',' + y1]);
+    };
     for (var y = 0; y < g.H; y++) for (var x = 0; x < g.W; x++) {
       if (g.cells[y * g.W + x] < 0) continue;
-      assert(segs[x + ',' + (y + 1) + '|' + (x + 1) + ',' + y], id + ': missing / in cell ' + x + ',' + y);
-      assert(segs[x + ',' + y + '|' + (x + 1) + ',' + (y + 1)], id + ': missing \\ in cell ' + x + ',' + y);
+      var X = 2 * x, Y = 2 * y;
+      assert(has(X, Y + 2, X + 2, Y), id + ': missing / in cell ' + x + ',' + y);
+      assert(has(X, Y, X + 2, Y + 2), id + ': missing \\ in cell ' + x + ',' + y);
     }
+  }); });
+});
+
+test('split crosses use half-diagonal stitches like the uploaded files', function () {
+  var p = OS.generator.defaults();
+  var r = OS.generator.generate(p), prev = null, half = 0, full = 0;
+  r.cmds.forEach(function (c) {
+    if (c.t === 'stitch' && prev) {
+      var L = Math.hypot(c.x - prev[0], c.y - prev[1]);
+      if (Math.abs(L - Math.SQRT2) < 0.01) half++;
+      if (Math.abs(L - 2 * Math.SQRT2) < 0.01) full++;
+    }
+    if (c.t === 'stitch' || c.t === 'jump') prev = [c.x, c.y];
   });
+  assert(p.layout.cell === 2 && half > full * 3, half + ' half vs ' + full + ' full diagonals');
+});
+
+test('top-centre origin puts the start point at the top middle', function () {
+  var cmds = [{ t: 'jump', x: 10, y: 10 }, { t: 'stitch', x: 30, y: 10 }, { t: 'stitch', x: 30, y: 40 }, { t: 'end' }];
+  var d = OS.dst.decode(OS.dst.encode(cmds, { origin: 'top-center' }));
+  assert(+d.header['+Y'] === 0 && +d.header['-Y'] === 300, 'header Y extents ' + d.header['+Y'] + ' / ' + d.header['-Y']);
+  var e = OS.formats.read('x.exp', OS.formats.write('exp', cmds, ['#000000'], { origin: 'top-center' }));
+  var ys = e.cmds.filter(function (c) { return c.t === 'stitch'; }).map(function (c) { return c.y; });
+  assert(Math.min.apply(null, ys) === 0, 'EXP top at origin');
 });
 
 test('no stitch longer than a cross diagonal or a running stitch', function () {
@@ -76,7 +108,8 @@ test('no stitch longer than a cross diagonal or a running stitch', function () {
     if (c.t === 'stitch' && prev) maxLen = Math.max(maxLen, Math.hypot(c.x - prev[0], c.y - prev[1]));
     if (c.t === 'stitch' || c.t === 'jump') prev = [c.x, c.y];
   });
-  assert(maxLen <= p.layout.cell * Math.SQRT2 + 1e-6 || maxLen <= p.stitch.runLength * 1.5, 'longest stitch ' + maxLen.toFixed(2) + ' mm');
+  var allowed = Math.max(p.layout.cell * Math.SQRT2, p.stitch.runLength * 1.5, (p.stitch.placementRun || 0) * 1.05);
+  assert(maxLen <= allowed + 1e-6, 'longest stitch ' + maxLen.toFixed(2) + ' mm');
 });
 
 test('colour cycling recolours repeats', function () {
@@ -315,6 +348,50 @@ test('stitch count per colour adds up', function () {
   var per = OS.tools.stitchesPerBlock(r.cmds);
   assert(per.length === r.blocks.length, per.length + ' vs ' + r.blocks.length);
   assert(per.reduce(function (a, b) { return a + b; }, 0) === OS.dst.stats(r.cmds).stitches, 'sum');
+});
+
+/* ---------- version 4: templates and machine profiles ---------- */
+
+test('every template builds a sewable design that fits the default frame', function () {
+  var base = shapeProject();
+  base.mode = 'border';
+  OS.templates.TEMPLATES.forEach(function (t) {
+    if (t.needsFile || t.type === 'blank') return;
+    var s = OS.templates.build(base, t);
+    var r = OS.templates.generate(s);
+    var st = OS.dst.stats(r.cmds);
+    assert(st.stitches > 300, t.id + ': ' + st.stitches + ' stitches');
+    assert(st.width <= 510 && st.height <= 420, t.id + ': ' + st.width.toFixed(0) + ' x ' + st.height.toFixed(0));
+    assert(r.blocks.length >= 1 && r.blocks.length <= 6, t.id + ': ' + r.blocks.length + ' colour stops');
+  });
+});
+
+test('template fields change the result (size, text)', function () {
+  var t = OS.templates.get('text-name'), base = shapeProject();
+  var p = OS.templates.params(t);
+  var a = OS.dst.stats(OS.templates.generate(OS.templates.build(base, t, p)).cmds);
+  p.height = 50;
+  var b = OS.dst.stats(OS.templates.generate(OS.templates.build(base, t, p)).cmds);
+  assert(b.height > a.height * 1.6, 'height ' + a.height.toFixed(1) + ' -> ' + b.height.toFixed(1));
+  var border = OS.templates.get('border-star'), bp = OS.templates.params(border);
+  bp.length = 200;
+  var bs = OS.templates.build(base, border, bp);
+  var w = OS.dst.stats(OS.templates.generate(bs).cmds).width;
+  assert(w <= 215 && w > 150, 'border length ' + w.toFixed(0));
+});
+
+test('machine profile from the uploaded DST files', function () {
+  var s = OS.templates.applyProfile(shapeProject(), 'files');
+  assert(s.exportFormat === 'dst' && s.hoop === '510x420' && s.stitch.origin === 'top-center', 'format / frame / origin');
+  assert(s.layout.cell === 2 && s.layout.split === true && s.stitch.placementRun === 5, 'crosses and placement line');
+  var b = OS.templates.applyProfile(shapeProject(), 'brother');
+  assert(b.exportFormat === 'pes' && b.hoop === '130x180', 'brother profile');
+});
+
+test('plain thread names', function () {
+  assert(OS.templates.threadName('#c0392b') === 'Red', OS.templates.threadName('#c0392b'));
+  assert(OS.templates.threadName('#1f3a93') === 'Navy', OS.templates.threadName('#1f3a93'));
+  assert(OS.templates.threadName('#2e9e5b') === 'Green', OS.templates.threadName('#2e9e5b'));
 });
 
 // Optional: decode real DST files given on the command line.

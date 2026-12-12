@@ -1,13 +1,43 @@
 # Open Stitch
 
-A free, in-browser **embroidery design generator**. It makes machine files in **DST** (Tajima), **PES** (Brother / Baby Lock), **EXP** (Bernina / Melco) and **JEF** (Janome). Everything runs locally in the browser: no server, no account, no install.
+A free, in-browser **embroidery design app** with a professional editor. It makes machine files in **DST** (Tajima), **PES** (Brother / Baby Lock), **EXP** (Bernina / Melco) and **JEF** (Janome). Everything runs locally: no server, no account. It can be installed as an app and works offline.
 
-Two ways to design:
+## Easy and Expert
 
-- **Cross-stitch border**: paint a motif on a grid and repeat it along a band.
-- **Shapes**: leaves, petals, flowers, curves, spirals, **lettering** and **imported SVG artwork**, sewn in satin, split satin, fill and line stitches.
+Switch at any time with the **Easy / Expert** control in the top bar.
 
-> **Versions.** `release/v2` is the frozen version 2 (border + shapes, DST only), kept for side-by-side testing. Version 3 is developed on `v3-dev`.
+- **Easy** starts with a guide: *what do you want to make?* → template → customise (text, size, colours) → check (size, stitches, sewing time, frame fit) → export. The editor then shows only the essential options.
+- **Expert** adds:
+  - mm rulers and the cursor position
+  - exact X/Y, angles, bend, outlines and repeats
+  - multi-select with alignment, and snapping
+  - all stitch settings (density, pull compensation, underlay, trims, start point)
+  - thread brand codes
+
+The look follows the device's light or dark setting. You can force light or dark in **Settings**.
+
+**Templates:**
+- 7 cross-stitch borders
+- name, round badge, monogram and two-line text
+- daisy, leaf wreath, neckline spray, heart & leaves
+- SVG artwork, blank canvas or blank grid
+
+## Your machine profile
+
+The default profile was read from the DST files the project started with:
+
+| Setting | Value | Taken from |
+|---|---|---|
+| Format | DST | all files |
+| Cross-stitch | 2.0 mm squares, diagonals split at the centre (two 1.4 mm stitches) | SDR, KOM EMX, L9ap |
+| Placement / frame lines | 5 mm running stitches | border files |
+| Tie stitches | ≈ 0.6 mm | all files |
+| Start point | top centre | 5 of 7 files |
+| Frame check | 510 × 420 mm (fits every uploaded design) | largest files: 501 mm wide, 418 mm tall |
+
+Other profiles: generic commercial multi-needle, Brother/Baby Lock (PES, 130 × 180), Janome (JEF, 140 × 200), Bernina (EXP, 145 × 255).
+
+> **Versions.** `release/v2` is the frozen version 2. `v3-dev` is version 3. Version 4 (this redesign) is developed on `v4-dev`.
 
 ## Before you sew: the machine test
 
@@ -20,7 +50,7 @@ Under **Machine test**, download the test file (standard 145 × 115 mm, or small
 - trims (does your machine cut between the rings?)
 - 8 mm satin lettering
 
-Enter the best values under **Stitch settings**, then **Save current settings as "My machine"**.
+Enter the best values in the **Machine** tab, then **Save current settings as "My machine"**.
 
 **Fabric presets** (woven, denim, knit, piqué, fleece, towel, leather) are starting points only: the test sew-out is how to fine-tune them.
 
@@ -54,7 +84,9 @@ Enter the best values under **Stitch settings**, then **Save current settings as
   - With several shapes selected: align, spread evenly, centre in hoop, or set the thread for all.
   - The layer list sets the sewing order, and **Group by thread** cuts colour changes.
 - **Keyboard**:
-  - Ctrl/⌘+Z undo, Ctrl/⌘+Shift+Z or Ctrl+Y redo.
+  - Ctrl/⌘+E export, Ctrl/⌘+Z undo, Ctrl/⌘+Shift+Z or Ctrl+Y redo.
+  - + / − / 0 zoom.
+  - B / E / G paint, erase and fill in border mode.
   - Arrows nudge 0.5 mm (Shift: 5 mm).
   - Delete removes, Ctrl/⌘+D duplicates, Esc deselects.
 
@@ -65,6 +97,14 @@ Enter the best values under **Stitch settings**, then **Save current settings as
 - **Stitching**: each square gets a full X. Travel stays hidden inside each connected area.
 
 ### Everywhere
+- **App shell**:
+  - Top bar with Easy / Expert, undo / redo and export.
+  - A tool rail, the canvas stage with floating zoom tools, and a stitch-out bar.
+  - An inspector with Design, Layers, Threads and Machine tabs, plus a status bar.
+- **On phones**: a bottom tab bar opens each panel as a sheet, and a + button adds shapes.
+- **My designs**: several designs saved in the browser, with thumbnails, duplicate and delete.
+- **Export dialog**: format, file name, size and frame check, operator sheet and picture.
+- **Installable** as an app on phone and desktop, and works offline (when served over https, e.g. GitHub Pages).
 - **Undo / redo** for every change.
 - **Placement outline**: sewn first, and the machine stops after it.
 - **Preview**: thread colours and a stitch-out animation, plus stitch count, colours, trims, sewing time and a hoop-size check.
@@ -98,7 +138,8 @@ npm start                # python3 -m http.server 8000 → http://localhost:8000
 ```sh
 npm test                 # engine, formats, lettering, SVG import, machine test (Node, no dependencies)
 node tests/run.js a.dst  # also decode real files
-npm run test:ui          # browser smoke test (needs: pip install playwright && playwright install chromium)
+npm run test:ui          # browser smoke test: guide, Easy/Expert, exports, phone, dark mode
+                         # (needs: pip install playwright && playwright install chromium)
 ```
 
 The `Tests` workflow runs both on every push and pull request, and uploads screenshots.
@@ -107,7 +148,10 @@ The `Tests` workflow runs both on every push and pull request, and uploads scree
 
 ```
 index.html            page
-css/style.css         styles
+css/style.css         design system (light / dark) and app shell
+manifest.webmanifest  install as an app
+sw.js                 offline cache
+icons/                app icons
 js/dst.js             Tajima DST encoder / decoder
 js/formats.js         PES, EXP, JEF writers and readers; thread palettes
 js/generator.js       cross-stitch border generator; shared command emitter (trims, ties, colour changes)
@@ -117,6 +161,9 @@ js/font.js            single-stroke lettering font and text layout
 js/shapes.js          shape kinds, repeats, cut-under, knockdown, Shapes generator
 js/svg-import.js      SVG import
 js/tools.js           machine test file, operator sheet, fabric presets
+js/templates.js       New design templates and machine profiles
+js/projects.js        My designs library (browser storage)
+js/wizard.js          the New design guide
 js/render.js          canvas preview
 js/ui-common.js       shared UI helpers (downloads, toasts, form bindings)
 js/motif-editor.js    border-mode grid editor

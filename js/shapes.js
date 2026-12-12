@@ -411,7 +411,7 @@
       }); }); });
       var mg = Math.max(0, +O.margin || 0);
       var rect = [[b.minX - mg, b.minY - mg], [b.maxX + mg, b.minY - mg], [b.maxX + mg, b.maxY + mg], [b.minX - mg, b.maxY + mg], [b.minX - mg, b.minY - mg]];
-      blocks.unshift({ thread: O.thread, stop: true, label: 'Placement outline', paths: [root.OpenStitch.generator.runPoints(rect, S.runLength || 2.5)] });
+      blocks.unshift({ thread: O.thread, stop: true, label: 'Placement outline', paths: [root.OpenStitch.generator.runPoints(rect, +S.placementRun || S.runLength || 2.5)] });
     }
 
     var cmds = root.OpenStitch.generator.emit(blocks, S);

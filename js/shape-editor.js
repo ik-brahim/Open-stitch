@@ -266,6 +266,7 @@
 
   function onMove(ev) {
     if (pointers[ev.pointerId]) pointers[ev.pointerId] = [ev.clientX, ev.clientY];
+    if (api.isShapes() && api.cursor) api.cursor(toMm(ev));
     if (!drag) return;
     var t = api.transform();
     if (drag.type === 'pinch') {
@@ -343,6 +344,11 @@
   /* ---------- keyboard ---------- */
 
   function key(e) {
+    if (!e.ctrlKey && !e.metaKey) {
+      if (e.key === '+' || e.key === '=') { zoomBy(1 / 1.3); return; }
+      if (e.key === '-' || e.key === '_') { zoomBy(1.3); return; }
+      if (e.key === '0') { viewBox = null; api.redraw(); return; }
+    }
     var sl = selected();
     if (e.key === 'Escape') { select(-1); renderPanel(); api.redraw(); return; }
     if (!sl.length) return;
@@ -361,8 +367,9 @@
 
   function field(spec, el) {
     var v = get(el, spec.key);
+    if (typeof v === 'number') v = Math.round(v * 100) / 100;
     var id = 'sf_' + spec.key.replace('.', '_');
-    var h = '<label class="field' + (spec.grow ? ' grow' : '') + '">' + spec.label;
+    var h = '<label class="field' + (spec.grow ? ' grow' : '') + (spec.type === 'text' ? ' wide' : '') + '">' + spec.label;
     if (spec.type === 'select') {
       h += '<select id="' + id + '">' + spec.options.map(function (o) {
         return '<option value="' + o[0] + '"' + (String(o[0]) === String(v) ? ' selected' : '') + '>' + o[1] + '</option>';
@@ -434,8 +441,14 @@
     var rt = (el.repeat || {}).type;
     if (rt === 'radial' || rt === 'linear') L.push({ key: 'repeat.count', label: 'Copies', type: 'range', min: 2, max: 36, step: 1 });
     if (rt === 'linear') L.push({ key: 'repeat.dx', label: 'Step X (mm)', type: 'number', step: 0.5 }, { key: 'repeat.dy', label: 'Step Y (mm)', type: 'number', step: 0.5 });
+    if (api.easy()) {
+      // Easy mode: only what most people need
+      L = L.filter(function (sp) { return EASY_KEYS[sp.key] && !(sp.key === 'repeat.count' && rt === 'none'); });
+      L.forEach(function (sp) { if (sp.key === 'stitch') sp.options = sp.options.filter(function (o) { return o[0] !== 'run' || g !== 'area'; }); });
+    }
     return L;
   }
+  var EASY_KEYS = { text: 1, stitch: 1, thread: 1, size: 1, width: 1, rot: 1, arc: 1, 'repeat.count': 1 };
 
   var STRING_KEYS = { stitch: 1, outline: 1, 'repeat.type': 1, text: 1 };
 
@@ -446,7 +459,8 @@
     if (sl.length > 1) { renderMulti(box, sl); return; }
     var el = cur();
     if (!el) {
-      box.innerHTML = '<p class="hint">Tap a shape in the preview to edit it, or add one above.</p>';
+      box.innerHTML = '<div class="empty"><svg class="ic"><use href="#i-select"/></svg><div><b>Nothing selected</b></div>' +
+        '<div>Tap a shape on the canvas to edit it, or add one from the tool bar' + (window.innerWidth <= 860 ? ' (+ button)' : '') + '.</div></div>';
       return;
     }
     var K = SH.KINDS[el.kind];
@@ -659,7 +673,8 @@
   function importSvg(file) {
     file.text().then(function (txt) {
       var r = OS.svgImport.read(txt);
-      var out = OS.svgImport.toElements(r.items, { width: +$('svgSize').value || 80, threads: S().threads, maxThreads: api.maxThreads });
+      var size = $('svgSize') ? +$('svgSize').value : 80; // longest side in mm; resize afterwards with the handles
+      var out = OS.svgImport.toElements(r.items, { width: size || 80, threads: S().threads, maxThreads: api.maxThreads });
       if (!out.elements.length) { api.toast('No shapes found in that SVG.' + (r.skippedText ? ' Convert text to paths first.' : '')); return; }
       S().threads = out.threads;
       var start = els().length;
@@ -678,17 +693,28 @@
 
   function init(a) {
     api = a;
-    $('addShapes').innerHTML = Object.keys(SH.KINDS).filter(function (k) { return !SH.KINDS[k].hidden; }).map(function (k) {
-      return '<button class="btn small" data-kind="' + k + '">+ ' + SH.KINDS[k].label + '</button>';
+    var addHtml = Object.keys(SH.KINDS).filter(function (k) { return !SH.KINDS[k].hidden; }).map(function (k) {
+      return '<button class="rail-btn" data-kind="' + k + '" title="Add ' + SH.KINDS[k].label.toLowerCase() + '">' +
+        '<svg class="ic"><use href="#i-' + k + '"/></svg><span>' + SH.KINDS[k].label + '</span></button>';
     }).join('');
-    $('addShapes').querySelectorAll('button').forEach(function (b) {
-      b.addEventListener('click', function () { addShape(b.dataset.kind); });
+    ['addShapes', 'addShapesSheet'].forEach(function (id) {
+      $(id).innerHTML = addHtml;
+      $(id).querySelectorAll('[data-kind]').forEach(function (b) {
+        b.addEventListener('click', function () { addShape(b.dataset.kind); $('addSheet').hidden = true; });
+      });
     });
-    $('svgFile').addEventListener('change', function (e) {
-      var f = e.target.files[0];
-      if (f) importSvg(f);
-      e.target.value = '';
+    ['svgFile', 'svgFile2', 'svgFileMenu'].forEach(function (id) {
+      var inp = $(id);
+      if (!inp) return;
+      inp.addEventListener('change', function (e) {
+        var f = e.target.files[0];
+        $('addSheet').hidden = true;
+        if (f) importSvg(f);
+        e.target.value = '';
+      });
     });
+    $('fabAdd').addEventListener('click', function () { $('addSheet').hidden = !$('addSheet').hidden; });
+    $('toolSelect').addEventListener('click', function () { select(-1); renderPanel(); api.redraw(); });
     $('sortByColour').addEventListener('click', function () {
       var arr = els(), first = {};
       arr.forEach(function (el, i) { if (!(el.thread in first)) first[el.thread] = i; });
@@ -706,7 +732,8 @@
     });
     $('zoomHoop').addEventListener('click', function () {
       showHoop = !showHoop; viewBox = null;
-      $('zoomHoop').textContent = showHoop ? 'Zoom to design' : 'Show whole hoop';
+      $('zoomHoop').classList.toggle('on', showHoop);
+      $('zoomHoop').title = showHoop ? 'Zoom to the design' : 'Show whole hoop';
       api.redraw();
     });
     $('zoomIn').addEventListener('click', function () { zoomBy(1 / 1.3); });

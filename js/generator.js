@@ -27,7 +27,8 @@
       ],
       motif: root.OpenStitch.motifs.build('star'),
       layout: {
-        cell: 2.5,          // mm per grid square
+        cell: 2.0,          // mm per grid square (2 mm, as in the uploaded border files)
+        split: true,        // needle point in the middle of each diagonal
         repeats: 9,
         gap: 2,             // empty cells between repeats
         mirrorAlternate: false,
@@ -35,8 +36,8 @@
       },
       frame: { type: 'cross', thread: 3, gap: 1 },
       outline: { enabled: true, margin: 6, thread: 4 },
-      stitch: { trimOver: 3, tie: true, runLength: 2.5 },
-      hoop: '400x300'
+      stitch: { trimOver: 3, tie: true, runLength: 2.5, placementRun: 5, trimJumps: 3, origin: 'top-center' },
+      hoop: '510x420'
     };
   }
 
@@ -80,7 +81,9 @@
   /* ---------- sewing items ---------- */
 
   // A cross-stitch run: cells a..b (inclusive) of row `row`.
-  function crossRunItem(a, b, row, s) {
+  // split: put a needle point in the middle of each diagonal (two short
+  // stitches per diagonal, as commercial cross-stitch files do).
+  function crossRunItem(a, b, row, s, split) {
     function path(fromRight) {
       var xs = [];
       if (fromRight) for (var k = b + 1; k >= a; k--) xs.push(k);
@@ -89,7 +92,14 @@
       var pts = [], i;
       for (i = 0; i < xs.length; i++) pts.push([xs[i] * s, i % 2 === 0 ? bot : top]);
       for (i = xs.length - 1; i >= 0; i--) pts.push([xs[i] * s, i % 2 === 0 ? top : bot]);
-      return pts;
+      if (!split) return pts;
+      var out = [pts[0]];
+      for (var j = 1; j < pts.length; j++) {
+        var p = pts[j - 1], q = pts[j];
+        if (p[0] !== q[0] && p[1] !== q[1]) out.push([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]);
+        out.push(q);
+      }
+      return out;
     }
     return twoWay(path(false), path(true));
   }
@@ -123,7 +133,7 @@
    * nearest-first order and joined by travel stitches that follow the cells'
    * own diagonals, so the travel hides inside the crosses and needs no trim.
    */
-  function componentItem(comp, g, s) {
+  function componentItem(comp, g, s, split) {
     var W = g.W, inComp = {};
     comp.cells.forEach(function (c) { inComp[c] = 1; });
 
@@ -135,7 +145,7 @@
       if (k > 0 && sorted[k - 1] === c - 1 && (c - 1) % W === x - 1 && x > 0) { runs[runs.length - 1].b = x; continue; }
       runs.push({ a: x, b: x, row: y });
     }
-    var items = runs.map(function (r) { return crossRunItem(r.a, r.b, r.row, s); });
+    var items = runs.map(function (r) { return crossRunItem(r.a, r.b, r.row, s, split); });
 
     // corner graph: node id = cy * (W + 1) + cx. Diagonals cost 1, cell edges 3.
     var CW = W + 1;
@@ -261,7 +271,8 @@
     var byThread = {};
     function add(t, item) { (byThread[t] = byThread[t] || []).push(item); }
 
-    components(g).forEach(function (comp) { add(comp.thread, componentItem(comp, g, s)); });
+    var split = p.layout.split !== false;
+    components(g).forEach(function (comp) { add(comp.thread, componentItem(comp, g, s, split)); });
 
     var minX = 0, maxX = g.W * s, minY = 0, maxY = g.H * s;
     if (F.type === 'line' || F.type === 'triple') {
@@ -276,7 +287,7 @@
     if (O.enabled) {
       var mg = Math.max(0, +O.margin || 0);
       var rect = [[minX - mg, minY - mg], [maxX + mg, minY - mg], [maxX + mg, maxY + mg], [minX - mg, maxY + mg], [minX - mg, minY - mg]];
-      blocks.push({ thread: O.thread, label: 'Placement outline', stop: true, paths: [runPoints(rect, runLen)] });
+      blocks.push({ thread: O.thread, label: 'Placement outline', stop: true, paths: [runPoints(rect, +S.placementRun || runLen)] });
     }
 
     var threadOrder = Object.keys(byThread).map(Number).sort(function (a, b) { return a - b; });

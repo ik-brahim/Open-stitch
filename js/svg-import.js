@@ -88,6 +88,10 @@
     return pts.filter(function (p, i) { return keep[i]; });
   }
 
+  function OS_name(hex) {
+    return root.OpenStitch.templates ? root.OpenStitch.templates.threadName(hex) : 'Imported';
+  }
+
   function rgbDist(a, b) {
     var x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
     var dr = ((x >> 16) & 255) - ((y >> 16) & 255), dg = ((x >> 8) & 255) - ((y >> 8) & 255), db = (x & 255) - (y & 255);
@@ -115,7 +119,7 @@
       var best = -1, bd = Infinity;
       threads.forEach(function (t, i) { var d = rgbDist(t.hex, hex); if (d < bd) { bd = d; best = i; } });
       if ((best < 0 || bd > 40) && threads.length < maxThreads) {
-        threads.push({ name: 'Imported ' + (threads.length + 1), hex: hex });
+        threads.push({ name: OS_name(hex), hex: hex, code: '' });
         added++;
         return threads.length - 1;
       }

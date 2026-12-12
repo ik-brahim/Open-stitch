@@ -256,7 +256,7 @@
    * across or along the edge, so no jump or trim is needed. Gaps that can't
    * be crossed inside the shape start a new path.
    */
-  function joinChains(chains, rings, from, cuts) {
+  function joinChains(chains, rings, from, cuts, preferEdge) {
     var left = chains.filter(function (c) { return c.length > 1; });
     var out = [], cur = null, pos = from;
     while (left.length) {
@@ -270,7 +270,7 @@
       }
       var ch = left.splice(best, 1)[0];
       if (rev) ch = ch.slice().reverse();
-      var bridge = cur ? travel(cur[cur.length - 1], ch[0], rings, cuts) : null;
+      var bridge = cur ? travel(cur[cur.length - 1], ch[0], rings, cuts, preferEdge) : null;
       if (cur && bridge) cur = cur.concat(bridge, ch.slice(1));
       else { if (cur) out.push(cur); cur = ch.slice(); }
       pos = cur[cur.length - 1];
@@ -281,12 +281,15 @@
 
   // Running stitches from a to b that stay inside the rings and out of the
   // cut-out areas (shapes sewn later on top), or null.
-  function travel(a, b, rings, cuts) {
+  // preferEdge: over an already-sewn top layer a straight travel line would
+  // show, so walk along the edge instead when that is not much longer.
+  function travel(a, b, rings, cuts, preferEdge) {
     cuts = cuts || [];
     var d = G.dist(a, b);
     if (d < 0.05) return [];
     var ok = function (p) { return insideArea(p, rings, cuts); };
-    if (pathOk([a, b], ok)) return run([a, b], 2.5).slice(1, -1);
+    var straight = pathOk([a, b], ok);
+    if (straight && (!preferEdge || d < 3)) return run([a, b], 2.5).slice(1, -1);
     // walk along the nearest edge (of the shape or of a cut-out), the shorter way round
     var best = null;
     var edges = rings.slice();
@@ -310,6 +313,7 @@
         if (!best || G.length(cand) < G.length(best)) best = cand;
       });
     });
+    if (straight && (!best || G.length(best) > 3 * d + 10)) return run([a, b], 2.5).slice(1, -1);
     if (!best || G.length(best) > 6 * d + 20) return null;
     return run([a].concat(best, [b]), 2.5).slice(1, -1);
   }
@@ -350,8 +354,9 @@
   // Underlay then top fill, joined into as few paths as possible.
   function layered(rings, layers, from, cuts) {
     var out = [], pos = from;
-    layers.forEach(function (chains) {
-      var joined = joinChains(chains, rings, pos, cuts);
+    layers.forEach(function (chains, li) {
+      // the last layer is the visible top: keep its travel on the edges
+      var joined = joinChains(chains, rings, pos, cuts, li === layers.length - 1);
       if (!joined.length) return;
       if (out.length) {
         var last = out[out.length - 1], br = travel(last[last.length - 1], joined[0][0], rings, cuts);

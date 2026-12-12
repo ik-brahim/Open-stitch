@@ -5,9 +5,10 @@ Open Stitch — browser smoke test (Playwright, Chromium).
     pip install playwright && playwright install chromium
     python tests/ui_smoke.py [--shots DIR]
 
-Opens index.html, exercises both modes, lettering, SVG import, multi-select,
-zoom, undo/redo, every export format, the operator sheet, the machine test
-and the file viewer, and fails on any page error or console error.
+Walks the "New design" guide in Easy mode, then exercises the Expert editor
+(lettering, SVG import, multi-select, undo/redo, zoom), every export format,
+the operator sheet, the machine test, fabric presets, My designs, the file
+viewer, the phone layout and dark mode. Fails on any page or console error.
 """
 import asyncio, os, pathlib, shutil, sys, tempfile
 
@@ -38,125 +39,193 @@ async def main():
     errors, checks = [], []
 
     def check(cond, msg):
-        checks.append(msg)
+        checks.append((bool(cond), msg))
         if not cond:
             errors.append('FAILED: ' + msg)
+
+    async def shot(pg, name, full=False):
+        if shots:
+            await pg.screenshot(path=str(shots / f'{name}.png'), full_page=full)
 
     async with async_playwright() as p:
         kw = {'args': ['--no-sandbox']}
         if chrome_path():
             kw['executable_path'] = chrome_path()
         browser = await p.chromium.launch(**kw)
-        for name, vp, mobile in [('desktop', {'width': 1360, 'height': 900}, False), ('mobile', {'width': 390, 'height': 844}, True)]:
-            ctx = await browser.new_context(viewport=vp, device_scale_factor=2 if mobile else 1, is_mobile=mobile,
-                                            has_touch=mobile, accept_downloads=True)
-            pg = await ctx.new_page()
-            pg.on('pageerror', lambda e, n=name: errors.append(f'{n} page error: {e}'))
-            pg.on('console', lambda m, n=name: errors.append(f'{n} console: {m.text}') if m.type == 'error' else None)
-            pg.on('dialog', lambda d, n=name: (errors.append(f'{n} unexpected dialog: {d.message}'), asyncio.ensure_future(d.dismiss())))
-            await pg.goto(URL)
-            await pg.wait_for_timeout(300)
-            stats = await pg.inner_text('#stats')
-            check('stitches' in stats, f'{name}: border design renders')
-            if shots:
-                await pg.screenshot(path=str(shots / f'{name}-border.png'), full_page=not mobile)
 
-            await pg.click('.modes [data-set-mode=shapes]')
-            await pg.wait_for_timeout(300)
-            check('mode-shapes' in await pg.evaluate('document.body.className'), f'{name}: switched to shapes')
-            if shots:
-                await pg.screenshot(path=str(shots / f'{name}-shapes.png'), full_page=not mobile)
+        def watch(pg, name):
+            pg.on('pageerror', lambda e: errors.append(f'{name} page error: {e}'))
+            pg.on('console', lambda m: errors.append(f'{name} console: {m.text}') if m.type == 'error' else None)
+            pg.on('dialog', lambda d: (errors.append(f'{name} unexpected dialog: {d.message}'), asyncio.ensure_future(d.dismiss())))
 
-            if name == 'desktop':
-                # lettering
-                await pg.click('[data-kind=text]')
-                await pg.fill('#sf_text', 'Brahim é')
-                await pg.wait_for_timeout(250)
-                check('Brahim' in await pg.inner_text('#layerList'), 'text shape added and named')
-                # SVG import
-                await pg.set_input_files('#svgFile', str(tmp / 'art.svg'))
-                await pg.wait_for_timeout(500)
-                head = await pg.inner_text('#shapeProps')
-                check('selected' in head, 'SVG import selects the imported shapes')
-                # align the imported shapes
-                await pg.click('[data-align=top]')
-                await pg.wait_for_timeout(200)
-                # undo / redo
-                before = await pg.locator('#layerList .layer').count()
-                await pg.click('#sfDel')
-                await pg.wait_for_timeout(600)
-                after_del = await pg.locator('#layerList .layer').count()
-                await pg.click('#undoBtn')
-                await pg.wait_for_timeout(300)
-                after_undo = await pg.locator('#layerList .layer').count()
-                check(after_del < before and after_undo == before, f'delete + undo ({before} -> {after_del} -> {after_undo})')
-                await pg.click('#redoBtn')
-                await pg.wait_for_timeout(300)
-                check(await pg.locator('#layerList .layer').count() == after_del, 'redo')
-                await pg.click('#undoBtn')
-                await pg.wait_for_timeout(300)
-                check(await pg.locator('#layerList .layer').count() == before, 'undo after redo')
-                # zoom
-                await pg.click('#zoomIn'); await pg.click('#zoomIn'); await pg.click('#zoomFit')
-                # canvas: click empty corner then drag the middle (moves a shape or pans)
-                box = await pg.locator('#preview').bounding_box()
-                await pg.mouse.click(box['x'] + 5, box['y'] + box['height'] - 5)
-                cx, cy = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
-                await pg.mouse.move(cx, cy); await pg.mouse.down(); await pg.mouse.move(cx + 40, cy + 10, steps=4); await pg.mouse.up()
-                await pg.wait_for_timeout(300)
-                if shots:
-                    await pg.screenshot(path=str(shots / 'desktop-edited.png'))
-                # exports in every format
-                for fmt, ext in [('dst', 'DST'), ('pes', 'pes'), ('exp', 'exp'), ('jef', 'jef')]:
-                    await pg.select_option('#exportFormat', fmt)
-                    async with pg.expect_download() as d:
-                        await pg.click('#downloadDst')
-                    dl = await d.value
-                    path = tmp / dl.suggested_filename
-                    await dl.save_as(str(path))
-                    check(dl.suggested_filename.endswith('.' + ext) and path.stat().st_size > 200, f'export {fmt} ({path.stat().st_size} bytes)')
-                    # read it back in the viewer
-                    await pg.set_input_files('#openDst', str(path))
-                    await pg.wait_for_timeout(300)
-                    check(not await pg.locator('#viewerBar').is_hidden(), f'viewer opens {fmt}')
-                    await pg.click('#closeViewer')
-                await pg.select_option('#exportFormat', 'dst')
-                async with pg.expect_download() as d:
-                    await pg.click('#downloadSheet')
-                dl = await d.value
-                await dl.save_as(str(tmp / 'sheet.png'))
-                check((tmp / 'sheet.png').stat().st_size > 20000, 'operator sheet')
-                if shots:
-                    shutil.copy(tmp / 'sheet.png', shots / 'operator-sheet.png')
-                # machine test
-                await pg.click('text=Machine test')
-                await pg.click('#calPreview')
-                await pg.wait_for_timeout(300)
-                check('2' in await pg.inner_text('#stats'), 'machine test preview')
-                if shots:
-                    await pg.screenshot(path=str(shots / 'machine-test.png'))
-                await pg.click('#closeViewer')
-                async with pg.expect_download() as d:
-                    await pg.click('#calDownload')
-                dl = await d.value
-                check(dl.suggested_filename.startswith('open-stitch-test'), 'machine test download')
-                # fabric preset
-                await pg.click('text=Stitch settings')
-                await pg.select_option('#fabric', 'towel')
-                await pg.wait_for_timeout(200)
-                check(await pg.input_value('#density') == '0.36' and await pg.is_checked('#knockdown'), 'towel preset applied')
-                # persistence
-                await pg.reload()
-                await pg.wait_for_timeout(400)
-                check('Brahim' in await pg.inner_text('#layerList'), 'project kept after reload')
-            await ctx.close()
+        # ---------------- desktop, light ----------------
+        ctx = await browser.new_context(viewport={'width': 1440, 'height': 900}, accept_downloads=True, color_scheme='light')
+        pg = await ctx.new_page()
+        watch(pg, 'desktop')
+        await pg.goto(URL)
+        await pg.wait_for_timeout(500)
+        check(await pg.locator('#wizard').get_attribute('open') is not None, 'first visit opens the New design guide (Easy)')
+        await shot(pg, 'd1-guide')
+        await pg.click('[data-type=text]')
+        await pg.wait_for_timeout(300)
+        await pg.click('[data-tpl=text-name]')
+        await pg.fill('#wzf_text', 'Brahim é')
+        await pg.wait_for_timeout(300)
+        await pg.click('[data-wz=next]')
+        await pg.wait_for_timeout(300)
+        check('stitches' in await pg.inner_text('#wzBody'), 'guide: check step shows the summary')
+        await pg.click('[data-wz=next]')
+        async with pg.expect_download() as d:
+            await pg.click('[data-wz2=download]')
+        dl = await d.value
+        check(dl.suggested_filename.endswith('.DST'), f'guide: download from the export step ({dl.suggested_filename})')
+        await pg.click('[data-wz=done]')
+        await pg.wait_for_timeout(500)
+        check('Brahim' in await pg.input_value('#designName'), 'guide result opens in the editor')
+        await shot(pg, 'd2-easy-editor')
+
+        # Expert mode
+        await pg.click('.ui-switch [data-ui=expert]')
+        await pg.wait_for_timeout(300)
+        check(await pg.get_attribute('html', 'data-ui') == 'expert', 'switch to Expert')
+        await pg.click('#addShapes [data-kind=text]')
+        await pg.fill('#sf_text', 'Open Stitch')
+        await pg.wait_for_timeout(300)
+        await pg.click('[data-tab=layers]')
+        check('Open Stitch' in await pg.inner_text('#layerList'), 'text shape added')
+        await pg.set_input_files('#svgFile', str(tmp / 'art.svg'))
+        await pg.wait_for_timeout(500)
+        await pg.click('[data-tab=design]')
+        check('selected' in await pg.inner_text('#shapeProps'), 'SVG import selects the imported shapes')
+        await pg.click('[data-align=top]')
+        await pg.wait_for_timeout(200)
+        await pg.click('[data-tab=layers]')
+        before = await pg.locator('#layerList .layer').count()
+        await pg.click('[data-tab=design]')
+        await pg.click('#sfDel')
+        await pg.wait_for_timeout(600)
+        await pg.click('[data-tab=layers]')
+        after_del = await pg.locator('#layerList .layer').count()
+        await pg.click('#undoBtn'); await pg.wait_for_timeout(300)
+        after_undo = await pg.locator('#layerList .layer').count()
+        await pg.click('#redoBtn'); await pg.wait_for_timeout(300)
+        after_redo = await pg.locator('#layerList .layer').count()
+        await pg.click('#undoBtn'); await pg.wait_for_timeout(300)
+        check(after_del < before == after_undo and after_redo == after_del and await pg.locator('#layerList .layer').count() == before,
+              f'delete / undo / redo / undo ({before} {after_del} {after_undo} {after_redo})')
+        await pg.click('#zoomIn'); await pg.click('#zoomIn'); await pg.click('#zoomFit')
+        box = await pg.locator('#preview').bounding_box()
+        cx, cy = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+        await pg.mouse.move(cx, cy); await pg.mouse.down(); await pg.mouse.move(cx + 40, cy + 10, steps=4); await pg.mouse.up()
+        await pg.wait_for_timeout(300)
+        await shot(pg, 'd3-expert')
+
+        # export dialog, every format, read back in the viewer
+        for fmt, ext in [('dst', 'DST'), ('pes', 'pes'), ('exp', 'exp'), ('jef', 'jef')]:
+            await pg.click('#exportBtn')
+            await pg.select_option('#exportFormat', fmt)
+            async with pg.expect_download() as d:
+                await pg.click('#downloadDst')
+            dl = await d.value
+            path = tmp / dl.suggested_filename
+            await dl.save_as(str(path))
+            check(dl.suggested_filename.endswith('.' + ext) and path.stat().st_size > 200, f'export {fmt} ({path.stat().st_size} bytes)')
+            await pg.click('#exportDlg [data-close]')
+            await pg.set_input_files('#openDst', str(path))
+            await pg.wait_for_timeout(300)
+            check(not await pg.locator('#viewerBar').is_hidden(), f'viewer opens {fmt}')
+            await pg.click('#closeViewer')
+        await pg.click('#exportBtn')
+        await pg.select_option('#exportFormat', 'dst')
+        await shot(pg, 'd4-export')
+        async with pg.expect_download() as d:
+            await pg.click('#downloadSheet')
+        dl = await d.value
+        await dl.save_as(str(tmp / 'sheet.png'))
+        check((tmp / 'sheet.png').stat().st_size > 20000, 'operator sheet')
+        if shots:
+            shutil.copy(tmp / 'sheet.png', shots / 'operator-sheet.png')
+        await pg.click('#exportDlg [data-close]')
+
+        # machine tab: profile, test file, fabric preset
+        await pg.click('[data-tab=machine]')
+        check(await pg.input_value('#profile') == 'files' and await pg.input_value('#hoop') == '510x420', 'default profile comes from your DST files')
+        await pg.click('#calPreview')
+        await pg.wait_for_timeout(300)
+        check(not await pg.locator('#viewerBar').is_hidden(), 'machine test preview')
+        await pg.click('#closeViewer')
+        async with pg.expect_download() as d:
+            await pg.click('#calDownload')
+        check((await d.value).suggested_filename.startswith('open-stitch-test'), 'machine test download')
+        await pg.select_option('#fabric', 'towel')
+        await pg.wait_for_timeout(200)
+        check(await pg.input_value('#density') == '0.36' and await pg.is_checked('#knockdown'), 'towel preset applied')
+        await shot(pg, 'd5-machine')
+
+        # border mode in Expert, with rulers
+        await pg.click('.modes [data-set-mode=border]')
+        await pg.wait_for_timeout(400)
+        check('stitches' in await pg.inner_text('#stats'), 'border mode renders')
+        await shot(pg, 'd6-border')
+
+        # My designs and persistence
+        await pg.click('#projectsBtn')
+        await pg.wait_for_timeout(300)
+        n_projects = await pg.locator('#projectGrid .project-card').count()
+        check(n_projects >= 2, f'My designs lists the designs ({n_projects})')
+        await shot(pg, 'd7-projects')
+        await pg.click('#projectsDlg [data-close]')
+        await pg.reload()
+        await pg.wait_for_timeout(500)
+        check('Brahim' in await pg.input_value('#designName') and await pg.locator('#wizard').get_attribute('open') is None,
+              'design and Expert mode kept after reload, no guide')
+        await ctx.close()
+
+        # ---------------- desktop, dark ----------------
+        ctx = await browser.new_context(viewport={'width': 1280, 'height': 800}, color_scheme='dark')
+        pg = await ctx.new_page()
+        watch(pg, 'dark')
+        await pg.goto(URL)
+        await pg.wait_for_timeout(400)
+        await pg.click('[data-type=flower]')
+        await pg.wait_for_timeout(300)
+        await pg.click('[data-tpl=flower-daisy]')
+        await pg.wait_for_timeout(200)
+        await pg.click('[data-wz=editor]')
+        await pg.wait_for_timeout(400)
+        bg = await pg.evaluate("getComputedStyle(document.body).backgroundColor")
+        check(bg in ('rgb(19, 20, 23)',), f'dark theme follows the device ({bg})')
+        await shot(pg, 'k1-dark')
+        await ctx.close()
+
+        # ---------------- phone ----------------
+        ctx = await browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+        pg = await ctx.new_page()
+        watch(pg, 'phone')
+        await pg.goto(URL)
+        await pg.wait_for_timeout(400)
+        await shot(pg, 'p1-guide')
+        await pg.click('#wzClose')
+        await pg.click('.modes [data-set-mode=shapes]')
+        await pg.wait_for_timeout(300)
+        await pg.click('#fabAdd')
+        await pg.click('#addShapesSheet [data-kind=heart]')
+        await pg.wait_for_timeout(300)
+        await pg.click('[data-mtab=design]')
+        await pg.wait_for_timeout(300)
+        check(await pg.evaluate("document.body.classList.contains('sheet-open')"), 'phone: panel opens as a bottom sheet')
+        check('Heart' in await pg.inner_text('#shapeProps'), 'phone: added shape is selected')
+        await shot(pg, 'p2-sheet')
+        ex = await pg.locator('#exportBtn').bounding_box()
+        check(ex and ex['x'] + ex['width'] <= 390, 'phone: export button fits on screen')
+        await ctx.close()
         await browser.close()
 
     shutil.rmtree(tmp, ignore_errors=True)
-    for c in checks:
-        print(('FAIL ' if any(e.endswith(c) for e in errors) else 'ok   ') + c)
+    for ok, c in checks:
+        print(('ok   ' if ok else 'FAIL ') + c)
     if errors:
-        print('\n'.join(errors))
+        print('\n'.join(e for e in errors if not e.startswith('FAILED')))
         sys.exit(1)
     print(f'\n{len(checks)} checks passed, no page errors')
 

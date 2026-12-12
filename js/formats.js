@@ -61,9 +61,9 @@
   /* ---------- shared preparation ---------- */
 
   // Integer moves in 0.1 mm, y down, centred; long moves left whole.
-  function prepare(cmds) {
+  function prepare(cmds, origin) {
     var b = DST.bounds(cmds) || { minX: 0, maxX: 0, minY: 0, maxY: 0 };
-    var ox = (b.minX + b.maxX) / 2, oy = (b.minY + b.maxY) / 2;
+    var ox = (b.minX + b.maxX) / 2, oy = origin === 'top-center' ? b.minY : (b.minY + b.maxY) / 2;
     var out = [];
     cmds.forEach(function (c) {
       if (c.t === 'stitch' || c.t === 'jump') out.push({ t: c.t, x: Math.round((c.x - ox) * 10), y: Math.round((c.y - oy) * 10) });
@@ -101,8 +101,8 @@
 
   /* ---------- EXP (Melco / Bernina) ---------- */
 
-  function writeEXP(cmds) {
-    var P = prepare(cmds), w = new Bytes(), x = 0, y = 0;
+  function writeEXP(cmds, opts) {
+    var P = prepare(cmds, (opts || {}).origin), w = new Bytes(), x = 0, y = 0;
     P.moves.forEach(function (m) {
       if (m.t === 'stitch' || m.t === 'jump') {
         pieces(m.x - x, m.y - y, 127).forEach(function (d) {
@@ -206,7 +206,7 @@
 
   function writePES(cmds, colors, opts) {
     opts = opts || {};
-    var P = prepare(cmds);
+    var P = prepare(cmds, opts.origin);
     var idx = colors.map(function (h) { return nearest(PEC_COLORS, h, 1); });
     var e = P.ext, width = e.maxX - e.minX, height = e.maxY - e.minY;
     var w = new Bytes();
@@ -321,8 +321,8 @@
 
   var JEF_HOOPS = [[550, 550], [250, 250], [700, 1000], [1000, 1000]]; // half sizes, 0.1 mm
 
-  function writeJEF(cmds, colors) {
-    var P = prepare(cmds), e = P.ext;
+  function writeJEF(cmds, colors, opts) {
+    var P = prepare(cmds, (opts || {}).origin), e = P.ext;
     var idx = colors.map(function (h) { return nearest(JEF_COLORS, h, 1); });
     var n = idx.length;
     var body = new Bytes(), x = 0, y = 0, points = 1;
@@ -400,8 +400,8 @@
   function write(fmt, cmds, colors, opts) {
     opts = opts || {};
     if (fmt === 'pes') return writePES(cmds, colors, opts);
-    if (fmt === 'exp') return writeEXP(cmds);
-    if (fmt === 'jef') return writeJEF(cmds, colors);
+    if (fmt === 'exp') return writeEXP(cmds, opts);
+    if (fmt === 'jef') return writeJEF(cmds, colors, opts);
     return DST.encode(cmds, opts);
   }
 

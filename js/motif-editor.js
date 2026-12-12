@@ -103,7 +103,7 @@
     S().motif = { w: w, h: h, cells: cells };
   }
   function syncTool() {
-    document.querySelectorAll('.seg [data-tool]').forEach(function (o) { o.classList.toggle('on', o.dataset.tool === ed.tool); });
+    document.querySelectorAll('[data-tool]').forEach(function (o) { o.classList.toggle('on', o.dataset.tool === ed.tool); });
   }
   function fillPresets() {
     var P = OS.motifs.PRESETS;
@@ -143,10 +143,10 @@
     motifCanvas.addEventListener('pointerup', endPaint);
     motifCanvas.addEventListener('pointercancel', endPaint);
 
-    document.querySelectorAll('.seg [data-tool]').forEach(function (b) {
+    document.querySelectorAll('[data-tool]').forEach(function (b) {
       b.addEventListener('click', function () {
         ed.tool = b.dataset.tool;
-        document.querySelectorAll('.seg [data-tool]').forEach(function (o) { o.classList.toggle('on', o === b); });
+        syncTool();
       });
     });
 
@@ -188,6 +188,7 @@
   OS.motifEditor = {
     init: init, draw: drawMotif, syncTool: syncTool,
     setPaintThread: function (i) { ed.paintThread = i; ed.tool = 'paint'; syncTool(); },
+    setTool: function (t) { ed.tool = t; syncTool(); },
     paintThread: function () { return ed.paintThread; }
   };
 })();

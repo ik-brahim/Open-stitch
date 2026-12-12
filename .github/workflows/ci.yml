@@ -13,7 +13,7 @@ jobs:
         with:
           node-version: 22
       - name: Syntax check
-        run: for f in js/*.js tests/*.js; do node --check "$f"; done
+        run: for f in js/*.js sw.js tests/*.js; do node --check "$f"; done
       - name: Engine and format tests
         run: node tests/run.js
       - uses: actions/setup-python@v5

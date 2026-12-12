@@ -67,7 +67,8 @@
 
   /**
    * Encode commands to a DST file.
-   * Options: label (string, max 16 chars), center (bool, default true: design centred on origin).
+   * Options: label (string, max 16 chars), center (bool, default true: design
+   * placed on the origin), origin ('center' or 'top-center'), trimJumps.
    * Returns a Uint8Array.
    */
   function encode(cmds, opts) {
@@ -77,9 +78,10 @@
 
     // offset so the design centre sits on the machine origin
     var ox = 0, oy = 0;
+    // machine origin: the design centre (default) or the top-centre point
     if (opts.center !== false) {
       var b = bounds(cmds);
-      if (b) { ox = (b.minX + b.maxX) / 2; oy = (b.minY + b.maxY) / 2; }
+      if (b) { ox = (b.minX + b.maxX) / 2; oy = opts.origin === 'top-center' ? b.minY : (b.minY + b.maxY) / 2; }
     }
 
     var cx = 0, cy = 0; // current position, 0.1 mm, DST orientation
