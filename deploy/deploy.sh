@@ -83,8 +83,9 @@ done
 [[ "$PORT" =~ ^[0-9]+$ ]] && (( PORT > 0 && PORT < 65536 )) || die "not a valid port: $PORT"
 [[ "$MODE" =~ ^(auto|config|api|manual)$ ]] || die "--mode must be auto, config, api or manual"
 
-SUDO=""
-if (( EUID != 0 )) && command -v sudo >/dev/null; then SUDO="sudo"; fi
+# DEPLOY_SUDO overrides the choice (tests set it; "" means never use sudo)
+SUDO="${DEPLOY_SUDO-}"
+if [[ -z "${DEPLOY_SUDO+x}" ]] && (( EUID != 0 )) && command -v sudo >/dev/null; then SUDO="sudo"; fi
 TUNNEL_PY=(python3 "$ROOT/deploy/tunnel.py")
 COMPOSE=(docker compose -p "$PROJECT" -f "$ROOT/compose.yaml" -f "$STATE/compose.override.yaml")
 

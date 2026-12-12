@@ -91,6 +91,8 @@ case "$url" in
   *) exit 7 ;;
 esac
 ''',
+    # runs the command as the same user, keeping the stand-ins on PATH
+    'sudo': '#!/usr/bin/env bash\necho "sudo $*" >> "$STUB_DIR/calls"\nexec "$@"\n',
     'sleep': '#!/usr/bin/env bash\nexit 0\n',
     'ss': '#!/usr/bin/env bash\nexit 0\n',
 }
@@ -157,6 +159,7 @@ def setup():
 def deploy(repo, stub, *args, env=None, stdin=None):
     e = dict(os.environ, STUB_DIR=str(stub), PATH=f"{stub/'bin'}:{os.environ['PATH']}", HOME=str(stub))
     e.pop('CF_API_TOKEN', None)
+    e['DEPLOY_SUDO'] = 'sudo'   # as a non-root user would run it, with the sudo stand-in
     e.update(env or {})
     r = subprocess.run(['bash', str(repo / 'deploy' / 'deploy.sh'), '--no-pull', *args], env=e, cwd=repo,
                        capture_output=True, text=True, input=stdin, timeout=120)
@@ -185,6 +188,7 @@ def main():
     ov = (repo / 'deploy' / '.state' / 'compose.override.yaml').read_text()
     check('"127.0.0.1:8088:8080"' in ov, 'app published on 127.0.0.1 only', ov)
     check('api.unrealwire.com still answers' in out, 'other hostnames checked after the change', out)
+    check('sudo systemctl restart cloudflared.service' in calls, 'restart goes through sudo when not root')
     check('serves build 6.1.0-test' in out, 'public check finds the new build', out)
 
     (stub / 'state' / 'restarted').unlink()
