@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.env
+*.log
+deploy/cloudflared/*.json
+deploy/cloudflared/config.yml

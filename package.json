@@ -1,11 +1,17 @@
 {
   "name": "open-stitch",
-  "version": "6.0.0",
+  "version": "6.1.0",
   "description": "In-browser embroidery design generator: cross-stitch borders, shapes, lettering and SVG import, exporting DST, PES, EXP and JEF.",
   "private": true,
   "scripts": {
+    "build": "node scripts/build.mjs",
+    "preview": "node scripts/build.mjs && node scripts/serve.mjs dist 8080",
     "test": "node tests/run.js",
     "test:ui": "python3 tests/ui_smoke.py",
+    "test:prod": "node scripts/build.mjs && python3 tests/prod_check.py",
     "start": "python3 -m http.server 8000"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }

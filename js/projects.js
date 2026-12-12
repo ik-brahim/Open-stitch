@@ -46,7 +46,6 @@
     });
     if (!found) a.push({ id: id, name: state.name || 'Untitled', updated: Date.now(), mode: state.mode });
     writeIndex(a);
-    set(LEGACY, JSON.stringify(state)); // keeps v3 and older builds working with the latest design
     return ok;
   }
   function create(state) {
@@ -57,6 +56,7 @@
   }
   function remove(id) {
     del(ITEM + id);
+    if (get(LEGACY)) del(LEGACY);
     writeIndex(index().filter(function (p) { return p.id !== id; }));
     if (current() === id) del(CURRENT);
   }
@@ -68,11 +68,16 @@
     save(nid, s);
     return nid;
   }
+  // add a design under a new id (restoring a backup); returns the id
+  function add(state) {
+    var id = newId();
+    return save(id, state) ? id : null;
+  }
   function current() { return get(CURRENT); }
   function setCurrent(id) { set(CURRENT, id); }
 
   window.OpenStitch.projects = {
     migrate: migrate, list: list, load: load, save: save, create: create, remove: remove,
-    duplicate: duplicate, current: current, setCurrent: setCurrent
+    duplicate: duplicate, current: current, setCurrent: setCurrent, add: add
   };
 })();

@@ -19,6 +19,9 @@ from playwright.async_api import async_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 URL = (ROOT / 'index.html').as_uri()
+# --url http://127.0.0.1:8080/ runs the same checks against a served build
+if '--url' in sys.argv:
+    URL = sys.argv[sys.argv.index('--url') + 1]
 SVG = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60">
 <circle cx="30" cy="30" r="22" fill="#e67e22" stroke="#c0392b" stroke-width="2"/>
 <path d="M60 50 C 70 5, 100 5, 110 50" fill="none" stroke="#1f3a93" stroke-width="3"/>

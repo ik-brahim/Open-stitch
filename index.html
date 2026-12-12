@@ -10,14 +10,7 @@
   <link rel="icon" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="css/style.css">
-  <script>
-    // apply the saved theme and interface level before the first paint
-    try {
-      var p = JSON.parse(localStorage.getItem('openstitch.prefs') || '{}');
-      if (p.theme === 'light' || p.theme === 'dark') document.documentElement.setAttribute('data-theme', p.theme);
-      document.documentElement.setAttribute('data-ui', p.ui === 'expert' ? 'expert' : 'easy');
-    } catch (e) { document.documentElement.setAttribute('data-ui', 'easy'); }
-  </script>
+  <script src="js/boot.js"></script>
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -473,11 +466,14 @@
 
   <dialog class="dlg" id="projectsDlg" aria-labelledby="pjTitle">
     <header class="dlg-head">
-      <div><h2 id="pjTitle">My designs</h2><p class="hint">Saved in this browser. Save a project file to keep a copy elsewhere.</p></div>
+      <div><h2 id="pjTitle">My designs</h2><p class="hint">Saved in this browser only. Back them up to keep a copy elsewhere or move them to another device.</p><p class="hint" id="storageInfo"></p></div>
       <button class="ibtn" data-close aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
     </header>
     <div class="dlg-body"><div class="project-grid" id="projectGrid"></div></div>
     <footer class="dlg-foot">
+      <button class="btn" id="backupAll"><svg class="ic"><use href="#i-export"/></svg>Back up all designs</button>
+      <label class="btn"><svg class="ic"><use href="#i-import"/></svg>Restore a backup…<input type="file" id="backupFile" accept=".json,application/json" hidden></label>
+      <span class="spacer"></span>
       <button class="btn" data-act="new"><svg class="ic"><use href="#i-new"/></svg>New design</button>
     </footer>
   </dialog>
@@ -568,8 +564,15 @@
         <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Select the previous / next shape</td></tr>
       </table>
       <p class="hint">Always test-sew a new design on scrap fabric first. Open Stitch is free software — <a href="https://github.com/ik-brahim/Open-stitch" target="_blank" rel="noopener">source on GitHub</a>.</p>
+      <p class="hint" id="buildInfo" data-no-i18n></p>
     </div>
   </dialog>
+
+  <div class="update-bar" id="updateBar" role="status" hidden>
+    <span>A new version of Open Stitch is ready.</span>
+    <button class="btn small primary" id="updateNow">Reload</button>
+    <button class="ibtn" id="updateLater" aria-label="Later"><svg class="ic"><use href="#i-close"/></svg></button>
+  </div>
 
   <script src="js/i18n.js"></script>
   <script src="js/i18n-fr.js"></script>
@@ -589,6 +592,7 @@
   <script src="js/ui-common.js"></script>
   <script src="js/motif-editor.js"></script>
   <script src="js/shape-editor.js"></script>
+  <script src="js/store.js"></script>
   <script src="js/projects.js"></script>
   <script src="js/colors.js"></script>
   <script src="js/wizard.js"></script>

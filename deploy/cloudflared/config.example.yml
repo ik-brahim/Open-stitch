@@ -1,0 +1,17 @@
+# Only for a locally-managed tunnel (created with `cloudflared tunnel create`).
+# With a dashboard-managed tunnel and TUNNEL_TOKEN, you don't need this file.
+#
+#   cloudflared tunnel login
+#   cloudflared tunnel create open-stitch
+#   cloudflared tunnel route dns open-stitch stitch.example.com
+#
+# Then copy this file to deploy/cloudflared/config.yml, fill in the tunnel id,
+# put the credentials JSON next to it, and see "Locally-managed tunnel" in DEPLOY.md.
+
+tunnel: 00000000-0000-0000-0000-000000000000
+credentials-file: /etc/cloudflared/00000000-0000-0000-0000-000000000000.json
+
+ingress:
+  - hostname: stitch.example.com
+    service: http://web:8080
+  - service: http_status:404

@@ -1,0 +1,41 @@
+# Open Stitch behind a Cloudflare Tunnel.
+#
+#   cp .env.example .env      # paste your tunnel token
+#   docker compose up -d --build
+#
+# The web server publishes no port: only cloudflared can reach it, so the app
+# is reachable only through your Cloudflare hostname. See DEPLOY.md.
+
+services:
+  web:
+    build:
+      context: .
+      args:
+        GIT_SHA: ${GIT_SHA:-}
+    image: open-stitch:latest
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [app]
+    # Uncomment to open the app at http://127.0.0.1:8080 on this machine too.
+    # ports:
+    #   - "127.0.0.1:8080:8080"
+
+  cloudflared:
+    image: cloudflare/cloudflared:${CLOUDFLARED_VERSION:-latest}
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 run
+    environment:
+      # from .env; leave empty only with compose.local-tunnel.yaml (see DEPLOY.md)
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      web:
+        condition: service_healthy
+    security_opt: [no-new-privileges:true]
+    networks: [app]
+
+networks:
+  app: {}
