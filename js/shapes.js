@@ -138,6 +138,19 @@
         return lineGeom((el.pts || []).map(function (p) { return [p[0] * k, p[1] * k]; }), el, false);
       }
     },
+    band: {
+      label: 'Cross-stitch band', group: 'band',
+      stitches: ['cross'],
+      defaults: {
+        size: 0, width: 0, stitch: 'cross', motifId: 'star', cell: 2, repeats: 5, gap: 2, split: true, mirrorAlternate: false,
+        cycle: { enabled: false, thread: 0, seq: [] }, frameType: 'none', frameThread: 0
+      },
+      geom: function (el) {
+        var B = bandData(el);
+        var w = B.bounds.maxX - B.bounds.minX, h = B.bounds.maxY - B.bounds.minY;
+        return { band: B, rings: [[[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]] };
+      }
+    },
     text: {
       label: 'Text', group: 'text',
       stitches: ['satin', 'bean', 'run'],
@@ -154,6 +167,33 @@
       geom: function (el) { return lineGeom(G.smooth(el.ctrl || [[0, 0], [10, 0]], false, 12), el, false); }
     }
   };
+
+  /* ---------- cross-stitch band (a border inside a Shapes design) ---------- */
+
+  var bandCache = {}, bandKeys = [];
+  function bandData(el) {
+    if (!el.motif) el.motif = root.OpenStitch.motifs.build(el.motifId || 'star');
+    var layout = {
+      cell: Math.max(0.8, +el.cell || 2), repeats: Math.max(1, el.repeats | 0), gap: Math.max(0, el.gap | 0),
+      split: el.split !== false, mirrorAlternate: !!el.mirrorAlternate,
+      cycle: el.cycle && el.cycle.enabled ? el.cycle : { enabled: false, thread: 0, seq: [] }
+    };
+    var frame = { type: el.frameType || 'none', thread: el.frameThread | 0, gap: 1 };
+    var key = JSON.stringify([el.motif, layout, frame]);
+    if (bandCache[key]) return bandCache[key];
+    var r = root.OpenStitch.generator.bandBlocks([], el.motif, layout, frame, { runLength: 2.5, trimOver: 3 });
+    var b = r.blocks.length ? r.bounds : { minX: 0, maxX: 10, minY: 0, maxY: 10 };
+    // frame rows of crosses are part of the grid; take the bounds from the stitches
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    r.blocks.forEach(function (bk) { bk.paths.forEach(function (pp) { pp.forEach(function (p) {
+      if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0]; if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1];
+    }); }); });
+    if (isFinite(minX)) b = { minX: minX, maxX: maxX, minY: minY, maxY: maxY };
+    var out = { blocks: r.blocks, bounds: b };
+    bandCache[key] = out; bandKeys.push(key);
+    if (bandKeys.length > 40) delete bandCache[bandKeys.shift()];
+    return out;
+  }
 
   function lineGeom(pts, el, reverseTaper) {
     var W = el.width;
@@ -213,13 +253,19 @@
     if (g.rings) out.rings = g.rings.map(function (r) { return G.place(r, tf); });
     if (g.centre) out.centre = G.place(g.centre, tf);
     if (g.letters) out.letters = g.letters.map(function (st) { return st.map(function (pts) { return G.place(pts, tf); }); });
+    if (g.band) {
+      var bb = g.band.bounds, cx = (bb.minX + bb.maxX) / 2, cy = (bb.minY + bb.maxY) / 2;
+      out.bandParts = g.band.blocks.map(function (bk) {
+        return { thread: bk.thread, paths: bk.paths.map(function (pp) { return G.place(pp.map(function (p) { return [p[0] - cx, p[1] - cy]; }), tf); }) };
+      });
+    }
     return out;
   }
 
   // Does this element sew a solid area that hides what is under it?
   function coversArea(el) {
     var g = (KINDS[el.kind] || {}).group;
-    return g !== 'line' && g !== 'text' && el.stitch !== 'run';
+    return g !== 'line' && g !== 'text' && g !== 'band' && el.stitch !== 'run';
   }
   function isAreaFill(el) {
     var g = (KINDS[el.kind] || {}).group;
@@ -253,6 +299,10 @@
     }
     var colOpts = { density: dens, underlay: ul, comp: comp };
     var paths;
+    if (g.group === 'band') {
+      // cross-stitch band: its own colours come from the motif
+      return g.bandParts.map(function (pt) { return { thread: pt.thread, paths: pt.paths }; });
+    }
     if (g.group === 'text') {
       paths = [];
       var at = from;

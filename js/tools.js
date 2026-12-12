@@ -4,6 +4,7 @@
 (function (root) {
   'use strict';
   var OS = root.OpenStitch;
+  function t(s, v) { return OS.i18n ? OS.i18n.t(s, v) : s.replace(/\{(\w+)\}/g, function (m, k) { return v && v[k] != null ? v[k] : m; }); }
 
   /* ---------- calibration ---------- */
 
@@ -131,26 +132,26 @@
     ctx.fillText((info.file || '') + '   ·   ' + (info.format || '') + '   ·   ' + new Date().toLocaleDateString(), M, M + 70);
     ctx.fillStyle = '#23201c';
     ctx.font = '26px system-ui, sans-serif';
-    var line = s.width.toFixed(1) + ' × ' + s.height.toFixed(1) + ' mm      ' + s.stitches.toLocaleString() + ' stitches      ' +
-      info.blocks.length + ' colour stops      ' + s.trims + ' trims      ≈ ' + Math.max(1, Math.round(s.stitches / 700)) + ' min at 700 spm';
+    var line = s.width.toFixed(1) + ' × ' + s.height.toFixed(1) + ' mm      ' + s.stitches.toLocaleString() + ' ' + t('stitches') + '      ' +
+      info.blocks.length + ' ' + t('colour stops') + '      ' + s.trims + ' ' + t('trims') + '      ≈ ' + Math.max(1, Math.round(s.stitches / 700)) + ' min · 700 ' + t('stitches/min');
     ctx.fillText(line, M, M + 120);
 
     // preview
     var pv = document.createElement('canvas');
-    OS.render.draw(pv, info.cmds, { colorFor: info.colorFor, width: W - 2 * M, maxHeight: 760, dpr: 1, fabric: '#f7f4ee' });
+    OS.render.draw(pv, info.cmds, { colorFor: info.colorFor, width: W - 2 * M, maxHeight: 760, dpr: 1, fabric: '#f7f4ee', realistic: true });
     var top = M + 150;
     ctx.drawImage(pv, M, top);
     var y = top + pv.height + 50;
 
     // colour stops
     ctx.font = '600 28px system-ui, sans-serif';
-    ctx.fillText('Colour stops', M, y);
+    ctx.fillText(t('Colour stops'), M, y);
     y += 20;
     var per = stitchesPerBlock(info.cmds);
     ctx.font = '22px system-ui, sans-serif';
     var cols = [M, M + 60, M + 140, M + 470, M + 700, M + 930];
     ctx.fillStyle = '#6f675d';
-    ['#', '', 'Thread', 'Your code', 'Brother / Janome', 'Stitches'].forEach(function (h, i) { ctx.fillText(h, cols[i], y + 30); });
+    ['#', '', t('Thread'), t('Your code'), 'Brother / Janome', t('Stitches')].forEach(function (h, i) { ctx.fillText(h, cols[i], y + 30); });
     y += 44;
     info.blocks.forEach(function (b, i) {
       if (y > H - 160) return;
@@ -174,7 +175,7 @@
     (info.notes || []).forEach(function (n) {
       wrap(ctx, n, W - 2 * M).forEach(function (ln) { if (y < H - 90) { ctx.fillText(ln, M, y); y += 30; } });
     });
-    ctx.fillText('Made with Open Stitch. Brother / Janome names are the nearest catalogue colours, for reference only.', M, H - 50);
+    ctx.fillText(t('Made with Open Stitch. Brother / Janome names are the nearest catalogue colours, for reference only.'), M, H - 50);
   }
 
   function wrap(ctx, text, w) {

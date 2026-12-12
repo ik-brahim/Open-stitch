@@ -299,6 +299,8 @@
       blocks.push({ thread: t, label: (p.threads[t] && p.threads[t].name) || ('Thread ' + (t + 1)), paths: paths });
     });
 
+    if (p.blocksOnly) return { blocks: blocks, grid: g, bounds: { minX: minX, maxX: maxX, minY: minY, maxY: maxY } };
+
     var cmds = emit(blocks, S);
 
     return {
@@ -306,6 +308,18 @@
       blocks: blocks.map(function (b) { return { thread: b.thread, label: b.label }; }),
       grid: g
     };
+  }
+
+  /*
+   * Stitch paths of a border without commands, for a cross-stitch band placed
+   * inside a Shapes design: { blocks: [{thread, paths}], bounds } in mm with
+   * the grid's top-left corner at 0,0. No placement outline.
+   */
+  function bandBlocks(threads, motif, layout, frame, stitch) {
+    return generate({
+      threads: threads, motif: motif, layout: layout, frame: frame || { type: 'none', thread: 0, gap: 1 },
+      outline: { enabled: false }, stitch: stitch || {}, blocksOnly: true
+    });
   }
 
   /*
@@ -375,5 +389,5 @@
   }
 
   root.OpenStitch = root.OpenStitch || {};
-  root.OpenStitch.generator = { defaults: defaults, generate: generate, emit: emit, runPoints: runPoints, buildGrid: buildGrid, EMPTY: EMPTY };
+  root.OpenStitch.generator = { defaults: defaults, generate: generate, bandBlocks: bandBlocks, emit: emit, runPoints: runPoints, buildGrid: buildGrid, EMPTY: EMPTY };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

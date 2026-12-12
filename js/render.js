@@ -55,13 +55,18 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = opts.fabric || '#f6f1e7';
     ctx.fillRect(0, 0, cssW, cssH);
+    if (opts.realistic) {
+      // woven fabric texture
+      ctx.fillStyle = weave(ctx, opts.fabric || '#f6f1e7');
+      ctx.fillRect(0, 0, cssW, cssH);
+    }
 
     var ox = R + (cssW - R - dw * scale) / 2 - b.minX * scale;
     var oy = R + (cssH - R - dh * scale) / 2 - b.minY * scale;
     var X = function (x) { return ox + x * scale; };
     var Y = function (y) { return oy + y * scale; };
 
-    var lw = Math.max(0.8, 0.42 * scale);
+    var lw = Math.max(0.8, (opts.realistic ? 0.5 : 0.42) * scale);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -74,6 +79,32 @@
     function flush() {
       if (!segs.length) return;
       var col = (opts.colorFor && opts.colorFor(block)) || '#333333';
+      if (opts.realistic) {
+        // soft shadow, rounded thread body, darker edges and a highlight along the twist
+        ctx.save();
+        ctx.translate(lw * 0.22, lw * 0.32);
+        ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+        ctx.lineWidth = lw * 1.25;
+        strokeSegs();
+        ctx.restore();
+        ctx.strokeStyle = shade(col, -0.32);
+        ctx.lineWidth = lw * 1.05;
+        strokeSegs();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = lw * 0.78;
+        strokeSegs();
+        if (lw > 1.6) {
+          ctx.save();
+          ctx.translate(-lw * 0.12, -lw * 0.14);
+          ctx.strokeStyle = shade(col, 0.42);
+          ctx.globalAlpha = 0.85;
+          ctx.lineWidth = lw * 0.24;
+          strokeSegs();
+          ctx.restore();
+        }
+        segs = [];
+        return;
+      }
       // thread body
       ctx.strokeStyle = shade(col, -0.25);
       ctx.lineWidth = lw * 1.15;
@@ -135,6 +166,24 @@
       ctx.fill();
     }
     return { scale: scale, ox: ox, oy: oy };
+  }
+
+  // small repeating weave pattern in the fabric colour
+  var weaveCache = {};
+  function weave(ctx, base) {
+    if (weaveCache[base]) return ctx.createPattern(weaveCache[base], 'repeat');
+    var c = document.createElement('canvas');
+    c.width = c.height = 6;
+    var x = c.getContext('2d');
+    x.fillStyle = base; x.fillRect(0, 0, 6, 6);
+    x.fillStyle = 'rgba(0,0,0,0.05)';
+    x.fillRect(0, 0, 6, 1); x.fillRect(0, 3, 6, 1);
+    x.fillStyle = 'rgba(255,255,255,0.05)';
+    x.fillRect(0, 0, 1, 6); x.fillRect(3, 0, 1, 6);
+    x.fillStyle = 'rgba(0,0,0,0.035)';
+    x.fillRect(1, 1, 1, 1); x.fillRect(4, 4, 1, 1);
+    weaveCache[base] = c;
+    return ctx.createPattern(c, 'repeat');
   }
 
   // mm rulers along the top and left edges

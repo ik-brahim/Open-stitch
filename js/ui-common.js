@@ -18,16 +18,17 @@
   function confirmInline(msg) {
     if (pendingConfirm === msg) { pendingConfirm = null; return true; }
     pendingConfirm = msg;
-    toast(msg + ' Tap again to confirm.');
+    toast(msg + ' ' + (window.OpenStitch.i18n ? window.OpenStitch.i18n.t('Tap again to confirm.') : 'Tap again to confirm.'));
     setTimeout(function () { if (pendingConfirm === msg) pendingConfirm = null; }, 4000);
     return false;
   }
 
   var toastTimer;
+  function tr(s, v) { var i = window.OpenStitch.i18n; return i ? i.t(s, v) : s.replace(/\{(\w+)\}/g, function (m, k) { return v && v[k] != null ? v[k] : m; }); }
   function toast(msg) {
     var t = document.querySelector('.toast');
     if (!t) { t = document.createElement('div'); t.className = 'toast'; document.body.appendChild(t); }
-    t.textContent = msg;
+    t.textContent = window.OpenStitch.i18n ? window.OpenStitch.i18n.t(msg) : msg;
     t.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.classList.remove('show'); }, 3500);
@@ -49,12 +50,12 @@
         });
       return p.then(function (f) {
         return dl.save({ filename: f.name, data: f.blob }).then(function () {
-          if (f.name !== name) toast('Saved ' + f.name + ' — unzip it to get ' + name + '.');
+          if (f.name !== name) toast(tr('Saved {zip} — unzip it to get {file}.', { zip: f.name, file: name }));
         });
       });
     }).catch(function (err) {
       if (err && err.code === 'declined') return;
-      toast('Could not save the file' + (err && err.message ? ': ' + err.message : '.'));
+      toast(tr('Could not save the file.') + (err && err.message ? ' ' + err.message : ''));
     });
   }
 

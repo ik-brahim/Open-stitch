@@ -7,6 +7,7 @@
   'use strict';
 
   var OS = window.OpenStitch, UI = OS.ui, $ = UI.$, esc = UI.esc, toast = UI.toast;
+  var t = OS.i18n.t;
   var MAX_THREADS = 12;
   var VIEWER_COLORS = ['#1f3a93', '#c0392b', '#2e9e5b', '#8e44ad', '#e67e22', '#16a085', '#2c3e50', '#d4ac0d', '#7f8c8d', '#b03a6f'];
   var SHAPE_SETTINGS = ['density', 'tatamiSpacing', 'tatamiLength', 'pullComp', 'underlayType', 'knockdown'];
@@ -15,9 +16,11 @@
   /* ---------- preferences ---------- */
 
   var prefs = (function () {
-    try { return Object.assign({ theme: 'auto', ui: 'easy' }, JSON.parse(localStorage.getItem('openstitch.prefs') || '{}')); }
-    catch (e) { return { theme: 'auto', ui: 'easy' }; }
+    var d = { theme: 'auto', ui: 'easy', lang: OS.i18n.detect(), realistic: true, tourDone: false };
+    try { return Object.assign(d, JSON.parse(localStorage.getItem('openstitch.prefs') || '{}')); }
+    catch (e) { return d; }
   })();
+  OS.i18n.set(prefs.lang);
   function savePrefs() { try { localStorage.setItem('openstitch.prefs', JSON.stringify(prefs)); } catch (e) { /* ignore */ } }
   function applyPrefs() {
     if (prefs.theme === 'light' || prefs.theme === 'dark') root.setAttribute('data-theme', prefs.theme);
@@ -29,15 +32,33 @@
     });
     $('themeSel').value = prefs.theme;
     $('uiSel').value = prefs.ui;
-    var t = document.querySelector('[data-act=toggleUi]');
-    if (t) t.lastChild.textContent = prefs.ui === 'easy' ? 'Switch to Expert' : 'Switch to Easy';
+    $('langSel').value = prefs.lang;
+    $('realView').classList.toggle('on', prefs.realistic !== false);
+    var tg = document.querySelector('[data-act=toggleUi]');
+    if (tg) tg.lastChild.textContent = t(prefs.ui === 'easy' ? 'Switch to Expert' : 'Switch to Easy');
+  }
+
+  // re-render everything that holds translated text
+  function setLang(l) {
+    prefs.lang = l === 'fr' ? 'fr' : 'en';
+    savePrefs();
+    OS.i18n.set(prefs.lang);
+    applyPrefs();
+    OS.motifEditor.fillPresets();
+    OS.shapeEditor.renderAddButtons();
+    fillProfiles(); fillFabrics();
+    $('calLegend').innerHTML = OS.tools.calibration(state, 'standard').legend.map(function (l2) { return '<li>' + esc(t(l2)) + '</li>'; }).join('');
+    renderThreadWidgets();
+    renderPalettes();
+    OS.shapeEditor.refresh();
+    regenerate();
   }
   function setUi(level) {
     prefs.ui = level === 'expert' ? 'expert' : 'easy';
     savePrefs(); applyPrefs();
     OS.shapeEditor.refresh();
     drawPreview(); showCurrentStats();
-    toast(prefs.ui === 'expert' ? 'Expert mode: every tool and setting.' : 'Easy mode: just the essentials.');
+    toast(t(prefs.ui === 'expert' ? 'Expert mode: every tool and setting.' : 'Easy mode: just the essentials.'));
   }
   function isEasy() { return prefs.ui !== 'expert'; }
 
@@ -45,7 +66,8 @@
 
   function fresh() {
     var d = OS.generator.defaults();
-    d.name = 'My design';
+    d.name = t('My design');
+    d.threads.forEach(function (th) { th.name = t(th.name); });
     d.mode = 'border';
     d.shapes = OS.shapes.defaults();
     d.exportFormat = 'dst';
@@ -102,6 +124,13 @@
         if (m.kind === 'curve' && !(Array.isArray(m.ctrl) && m.ctrl.length >= 2)) m.ctrl = base.ctrl;
         if ((m.kind === 'poly' || m.kind === 'path') && !Array.isArray(m.pts)) m.pts = base.pts;
         if (m.kind === 'text') m.text = String(m.text == null ? '' : m.text).slice(0, 200);
+        if (m.kind === 'band') {
+          if (!(m.motif && m.motif.w > 0 && m.motif.h > 0 && Array.isArray(m.motif.cells) && m.motif.cells.length === m.motif.w * m.motif.h)) m.motif = OS.motifs.build('star');
+          m.motif.cells = m.motif.cells.map(function (v) { return v >= 0 && v < n ? v : -1; });
+          m.cycle = Object.assign({ enabled: false, thread: 0, seq: [] }, m.cycle || {});
+          m.cycle.seq = (m.cycle.seq || []).filter(function (i) { return i >= 0 && i < n; });
+          m.frameThread = fix(m.frameThread);
+        }
         return m;
       });
       out.shapes = sh;
@@ -124,13 +153,48 @@
 
   var saveTimer = null;
   function save() {
-    $('savedState').textContent = 'Saving…';
+    $('savedState').textContent = t('Saving…');
     clearTimeout(saveTimer);
     saveTimer = setTimeout(function () {
       var ok = OS.projects.save(currentId, state);
-      $('savedState').textContent = ok ? 'Saved' : 'Not saved (storage blocked)';
+      $('savedState').textContent = t(ok ? 'Saved' : 'Not saved (storage blocked)');
     }, 250);
   }
+
+  /* ---------- version history ---------- */
+
+  function versionsKey(id) { return 'openstitch.v.' + id; }
+  function versions(id) { try { return JSON.parse(localStorage.getItem(versionsKey(id || currentId)) || '[]'); } catch (e) { return []; } }
+  function addVersion(name, snapshot) {
+    var list = versions();
+    list.unshift({ name: name, time: Date.now(), state: snapshot || JSON.parse(JSON.stringify(state)) });
+    try { localStorage.setItem(versionsKey(currentId), JSON.stringify(list.slice(0, 30))); } catch (e) { toast(t('Could not save the version: browser storage is full or blocked.')); }
+  }
+  function openHistory() {
+    var list = versions();
+    $('versionList').innerHTML = list.length ? list.map(function (v, i) {
+      return '<div class="version"><b>' + esc(v.name) + '</b><small>' + new Date(v.time).toLocaleString() + '</small>' +
+        '<button class="btn small" data-v="' + i + '">' + esc(t('Restore')) + '</button></div>';
+    }).join('') : '<p class="hint">' + esc(t('No saved versions yet.')) + '</p>';
+    $('versionList').querySelectorAll('[data-v]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var v = versions()[+b.dataset.v];
+        if (!v) return;
+        addVersion(t('Before restoring “{name}”', { name: v.name }));
+        state = sanitize(v.state);
+        hist.past = []; hist.future = []; hist.last = null;
+        refreshAll();
+        $('historyDlg').close();
+        toast(t('Restored “{name}”.', { name: v.name }));
+      });
+    });
+    $('versionName').value = '';
+    if (!$('historyDlg').open) $('historyDlg').showModal();
+  }
+  $('saveVersion').addEventListener('click', function () {
+    addVersion($('versionName').value.trim() || t('Version of {date}', { date: new Date().toLocaleString() }));
+    openHistory();
+  });
 
   // Replace the open design with a new one (from the guide or a file).
   function adopt(newState, asNew) {
@@ -195,8 +259,16 @@
   var genTimer = null;
   function changed() {
     clearTimeout(genTimer);
-    genTimer = setTimeout(function () { regenerate(); save(); recordHistory(); }, 80);
+    genTimer = setTimeout(function () { regenerate(); save(); recordHistory(); maybeHint(); }, 80);
     $('undoBtn').disabled = false;
+  }
+
+  // Easy mode: after a few edits, suggest exporting
+  function maybeHint() {
+    ui.edits = (ui.edits || 0) + 1;
+    if (!isEasy() || ui.hintDone || ui.edits < 3 || ui.viewer || ui.paint) return;
+    if (!ui.result || !OS.dst.stats(ui.result.cmds).stitches) return;
+    $('exportHint').hidden = false;
   }
 
   function regenerate() {
@@ -216,8 +288,8 @@
   function designBlocks() {
     var per = OS.tools.stitchesPerBlock(ui.result.cmds);
     return ui.result.blocks.map(function (b, i) {
-      var t = state.threads[b.thread] || {};
-      return { label: b.label, hex: t.hex, thread: b.thread, stitches: per[i] || 0 };
+      var th = state.threads[b.thread] || {};
+      return { label: b.label, hex: th.hex, thread: b.thread, stitches: per[i] || 0 };
     });
   }
   function showCurrentStats() {
@@ -257,8 +329,10 @@
       pad: shapes ? 14 : 28,
       rulers: !isEasy(),
       theme: themeColors(),
-      fabric: cssVar('--fabric')
+      fabric: cssVar('--fabric'),
+      realistic: prefs.realistic !== false
     });
+    if (ui.paint) OS.motifEditor.draw();
     $('simCount').textContent = (limit == null ? (+sim.max).toLocaleString() : limit.toLocaleString() + ' / ' + (+sim.max).toLocaleString()) + ' st';
   }
 
@@ -271,21 +345,23 @@
     if (hoop && hoop !== 'none' && s.stitches) {
       var hw = hoop.split('x').map(Number);
       var fits = (s.width <= hw[0] && s.height <= hw[1]) || (s.width <= hw[1] && s.height <= hw[0]);
-      fitHtml = '<span class="' + (fits ? 'fit-ok' : 'fit-bad') + '">' + (fits ? '✓ fits ' : '✕ too big for ') + hw[0] + ' × ' + hw[1] + '</span>';
-      warn.hidden = fits;
-      if (!fits) warn.textContent = 'Too big for the ' + hw[0] + ' × ' + hw[1] + ' mm frame. Make it smaller or pick another frame in the Machine tab.';
+      fitHtml = '<span class="' + (fits ? 'fit-ok' : 'fit-bad') + '">' + (fits ? '✓ ' + t('fits') + ' ' : '✕ ' + t('too big for') + ' ') + hw[0] + ' × ' + hw[1] + '</span>';
+      warn.hidden = fits || ui.paint;
+      if (!fits) warn.textContent = t('Too big for the {w} × {h} mm frame. Make it smaller or pick another frame in the Machine tab.', { w: hw[0], h: hw[1] });
     } else warn.hidden = true;
     $('stats').innerHTML =
       '<span><b>' + s.width.toFixed(1) + ' × ' + s.height.toFixed(1) + '</b> mm</span>' +
-      '<span><b>' + s.stitches.toLocaleString() + '</b> stitches</span>' +
-      '<span><b>' + blocks.length + '</b> colour' + (blocks.length === 1 ? '' : 's') + '</span>' +
-      '<span class="x-only"><b>' + s.trims + '</b> trims</span>' +
+      '<span><b>' + s.stitches.toLocaleString() + '</b> ' + t('stitches') + '</span>' +
+      '<span><b>' + blocks.length + '</b> ' + t(blocks.length === 1 ? 'colour' : 'colours') + '</span>' +
+      '<span class="x-only"><b>' + s.trims + '</b> ' + t('trims') + '</span>' +
       '<span>≈ <b>' + minutes + '</b> min</span>' + fitHtml;
     $('blocks').innerHTML = blocks.length ? blocks.map(function (b, i) {
-      return '<div class="blk"><span class="n">' + (i + 1) + '</span><i style="background:' + esc(b.hex || '#333') + '"></i>' + esc(b.label) +
+      return '<div class="blk"><span class="n">' + (i + 1) + '</span><i style="background:' + esc(b.hex || '#333') + '"></i>' + esc(t(b.label)) +
         (b.stitches != null ? '<span class="c">' + b.stitches.toLocaleString() + ' st</span>' : '') + '</div>';
-    }).join('') : '<p class="hint">Nothing to sew yet.</p>';
+    }).join('') : '<p class="hint">' + t('Nothing to sew yet.') + '</p>';
     $('formatChip').textContent = (OS.formats.FORMATS[state.exportFormat] || {}).ext ? '.' + OS.formats.FORMATS[state.exportFormat].ext.toUpperCase() : '';
+    $('preview').setAttribute('aria-label', t('Design preview: {w} × {h} mm, {n} stitches, {c} colours', {
+      w: s.width.toFixed(0), h: s.height.toFixed(0), n: s.stitches.toLocaleString(), c: blocks.length }));
   }
 
   /* ---------- modes, tabs and sheets ---------- */
@@ -304,6 +380,7 @@
       if (state.mode === b.dataset.setMode) return;
       state.mode = b.dataset.setMode;
       $('cursorPos').textContent = '';
+      setPaint(false);
       closeViewer();
       applyMode();
       OS.shapeEditor.refresh();
@@ -376,27 +453,35 @@
     threadOptions($('cycleThread'), state.layout.cycle.thread);
     threadOptions($('frameThread'), state.frame.thread);
     threadOptions($('outlineThread'), state.outline.thread);
+    ['cycleThread', 'frameThread', 'outlineThread'].forEach(function (id) { OS.colors.enhanceSelect($(id), state.threads); });
 
-    $('threadList').innerHTML = state.threads.map(function (t, i) {
+    $('threadList').innerHTML = state.threads.map(function (th, i) {
       return '<div class="thread-row" data-i="' + i + '">' +
         '<span class="num">' + (i + 1) + '</span>' +
-        '<input type="color" value="' + esc(t.hex) + '" aria-label="Colour of thread ' + (i + 1) + '">' +
-        '<input type="text" class="tname" value="' + esc(t.name) + '" maxlength="24" aria-label="Name of thread ' + (i + 1) + '">' +
-        '<input type="text" class="tcode x-only" value="' + esc(t.code || '') + '" maxlength="24" placeholder="Code" aria-label="Brand code of thread ' + (i + 1) + '">' +
-        (state.threads.length > 1 ? '<button class="ibtn" aria-label="Remove thread ' + (i + 1) + '"><svg class="ic"><use href="#i-trash"/></svg></button>' : '') +
+        '<button class="sw-btn" style="background:' + esc(th.hex) + '" aria-label="' + esc(t('Change the colour of thread {n}', { n: i + 1 })) + '"></button>' +
+        '<input type="text" class="tname" value="' + esc(th.name) + '" maxlength="24" aria-label="' + esc(t('Name of thread {n}', { n: i + 1 })) + '">' +
+        '<input type="text" class="tcode x-only" value="' + esc(th.code || '') + '" maxlength="24" placeholder="' + esc(t('Code')) + '" aria-label="' + esc(t('Brand code of thread {n}', { n: i + 1 })) + '">' +
+        (state.threads.length > 1 ? '<button class="ibtn del" aria-label="' + esc(t('Remove thread {n}', { n: i + 1 })) + '"><svg class="ic"><use href="#i-trash"/></svg></button>' : '') +
         '</div>';
     }).join('');
     $('threadList').querySelectorAll('.thread-row').forEach(function (row) {
       var i = +row.dataset.i;
-      row.querySelector('input[type=color]').addEventListener('input', function (e) {
-        state.threads[i].hex = e.target.value; OS.motifEditor.draw(); changed();
+      var swb = row.querySelector('.sw-btn');
+      swb.addEventListener('click', function () {
+        OS.colors.popover(swb, state.threads[i].hex, function (c) {
+          var old = state.threads[i];
+          // keep a name the user typed; rename automatic colour names
+          var auto = !old.name || old.name === OS.templates.threadName(old.hex) || /^Thread \d+$/.test(old.name);
+          old.hex = c;
+          if (auto) old.name = t(OS.templates.threadName(c));
+          renderThreadWidgets(); OS.motifEditor.draw(); changed();
+        });
       });
-      row.querySelector('input[type=color]').addEventListener('change', renderThreadWidgets);
       row.querySelector('.tname').addEventListener('change', function (e) {
         state.threads[i].name = e.target.value || ('Thread ' + (i + 1)); renderThreadWidgets(); changed();
       });
       row.querySelector('.tcode').addEventListener('change', function (e) { state.threads[i].code = e.target.value.trim(); changed(); });
-      var del = row.querySelector('button');
+      var del = row.querySelector('.del');
       if (del) del.addEventListener('click', function () { removeThread(i); });
     });
     $('addThread').disabled = state.threads.length >= MAX_THREADS;
@@ -406,7 +491,7 @@
   function removeThread(k) {
     var used = state.motif.cells.some(function (v) { return v === k; }) ||
       state.shapes.elements.some(function (el) { return el.thread === k || el.outlineThread === k; });
-    if (used && !UI.confirmInline('Thread ' + (k + 1) + ' is in use. Remove it anyway?')) return;
+    if (used && !UI.confirmInline(t('Thread {n} is in use. Remove it anyway?', { n: k + 1 }))) return;
     state.threads.splice(k, 1);
     var remap = function (v) { return v === k ? -1 : v > k ? v - 1 : v; };
     var keep = function (v) { var r = remap(v); return r < 0 ? 0 : r; };
@@ -423,8 +508,23 @@
     if (state.threads.length >= MAX_THREADS) return;
     var i = state.threads.length;
     var hex = VIEWER_COLORS[i % VIEWER_COLORS.length];
-    state.threads.push({ name: OS.templates.threadName(hex), hex: hex, code: '' });
+    state.threads.push({ name: t(OS.templates.threadName(hex)), hex: hex, code: '' });
     renderThreadWidgets(); changed();
+  });
+
+  function renderPalettes() {
+    OS.colors.renderPalettes($('paletteList'), function (p) {
+      p.colors.forEach(function (c, i) {
+        if (i < state.threads.length) state.threads[i] = { name: t(OS.templates.threadName(c)), hex: c, code: '' };
+      });
+      renderThreadWidgets(); OS.motifEditor.draw(); changed();
+      toast(t('Palette applied to your threads.'));
+    });
+  }
+  $('savePalette').addEventListener('click', function () {
+    OS.colors.savePalette((state.name || t('My design')) + ' — ' + new Date().toLocaleDateString(), state.threads.map(function (th) { return th.hex; }));
+    renderPalettes();
+    toast(t('Palette saved.'));
   });
 
   /* ---------- settings ---------- */
@@ -432,7 +532,7 @@
   function bindForm() {
     var c = changed;
     var custom = function () { state.fabric = ''; $('fabric').value = ''; c(); };
-    var machine = function () { state.profile = ''; $('profile').value = ''; $('profileNote').textContent = 'Custom settings.'; c(); };
+    var machine = function () { state.profile = ''; $('profile').value = ''; $('profileNote').textContent = t('Custom settings.'); c(); };
     UI.num('cell', function () { return state.layout.cell; }, function (v) { state.layout.cell = v; }, c);
     UI.num('repeats', function () { return state.layout.repeats; }, function (v) { state.layout.repeats = Math.round(v); }, c);
     UI.num('gap', function () { return state.layout.gap; }, function (v) { state.layout.gap = Math.round(v); }, c);
@@ -468,20 +568,20 @@
 
   function fillFabrics() {
     var F = OS.tools.FABRICS;
-    var opts = '<option value="">Custom</option>' + Object.keys(F).map(function (k) {
-      return '<option value="' + k + '">' + esc(F[k].label) + '</option>';
+    var opts = '<option value="">' + esc(t('Custom')) + '</option>' + Object.keys(F).map(function (k) {
+      return '<option value="' + k + '">' + esc(t(F[k].label)) + '</option>';
     }).join('');
-    if (state.customFabric) opts += '<option value="mine">My machine (saved)</option>';
+    if (state.customFabric) opts += '<option value="mine">' + esc(t('My machine (saved)')) + '</option>';
     $('fabric').innerHTML = opts;
     $('fabric').value = state.fabric || '';
   }
   function fillProfiles() {
     var P = OS.templates.PROFILES;
-    $('profile').innerHTML = '<option value="">Custom</option>' + Object.keys(P).map(function (k) {
-      return '<option value="' + k + '">' + esc(P[k].label) + '</option>';
+    $('profile').innerHTML = '<option value="">' + esc(t('Custom')) + '</option>' + Object.keys(P).map(function (k) {
+      return '<option value="' + k + '">' + esc(t(P[k].label)) + '</option>';
     }).join('');
     $('profile').value = state.profile || '';
-    $('profileNote').textContent = state.profile && P[state.profile] ? P[state.profile].note + '.' : 'Custom settings.';
+    $('profileNote').textContent = state.profile && P[state.profile] ? t(P[state.profile].note) + '.' : t('Custom settings.');
     // make sure the frame list has the project's frame
     var hs = $('hoop');
     if (state.hoop !== 'none' && !hs.querySelector('option[value="' + state.hoop + '"]')) {
@@ -510,7 +610,7 @@
     refreshFieldsFromState();
     OS.shapeEditor.refresh();
     changed();
-    toast(OS.templates.PROFILES[id].label + ' — settings applied.');
+    toast(t(OS.templates.PROFILES[id].label) + ' — ' + t('settings applied.'));
   }
 
   function syncSettingFields() {
@@ -569,34 +669,37 @@
 
   function exportDesign(s, result, nameOverride) {
     var st = OS.dst.stats(result.cmds);
-    if (!st.stitches) { toast('The design is empty.'); return; }
+    if (!st.stitches) { toast(t('The design is empty.')); return; }
     var name = nameOverride || (fileBase(s.name) + '.' + formatExt(s.exportFormat));
     UI.download(new Blob([exportBytes(s, result.cmds, colorsOf(s, result))], { type: 'application/octet-stream' }), name);
-    if (!window.claude) toast('Saved ' + name + ' — ' + st.stitches.toLocaleString() + ' stitches.');
+    if (s === state) addVersion(t('Exported {file}', { file: name }));
+    $('exportHint').hidden = true; ui.hintDone = true;
+    if (!window.claude) toast(t('Saved {file} — {n} stitches.', { file: name, n: st.stitches.toLocaleString() }));
   }
 
   function exportSheet(s, result) {
     var st = OS.dst.stats(result.cmds);
-    var fab = s.fabric === 'mine' ? 'My machine' : (OS.tools.FABRICS[s.fabric] || {}).label || 'Custom';
+    var fab = t(s.fabric === 'mine' ? 'My machine' : (OS.tools.FABRICS[s.fabric] || {}).label || 'Custom');
     var notes = [];
     if (s.mode === 'shapes') {
-      notes.push('Fabric: ' + fab + ' — satin density ' + s.shapes.density + ' mm, fill spacing ' + s.shapes.tatamiSpacing +
-        ' mm, pull compensation ' + s.shapes.pullComp + ' mm, underlay ' + s.shapes.underlayType + (s.shapes.knockdown ? ', knockdown' : '') + '.');
+      notes.push(t('Fabric: {fabric} — satin density {d} mm, fill spacing {f} mm, pull compensation {p} mm, underlay {u}.', {
+        fabric: fab, d: s.shapes.density, f: s.shapes.tatamiSpacing, p: s.shapes.pullComp, u: t(s.shapes.underlayType) }) + (s.shapes.knockdown ? ' ' + t('Knockdown layer.') : ''));
     } else {
-      notes.push('Cross-stitch: ' + s.layout.cell + ' mm squares' + (s.layout.split !== false ? ', diagonals split at the centre' : '') + ', ' + s.layout.repeats + ' repeats.');
+      notes.push(t('Cross-stitch: {c} mm squares, {r} repeats.', { c: s.layout.cell, r: s.layout.repeats }) + (s.layout.split !== false ? ' ' + t('Diagonals split at the centre.') : ''));
     }
-    notes.push('Start point: ' + (s.stitch.origin === 'top-center' ? 'top centre' : 'centre') + '. Trims: ' + s.stitch.trimJumps + ' jumps (DST). Frame: ' +
-      (s.hoop === 'none' ? 'not checked' : s.hoop.replace('x', ' × ') + ' mm') + '.');
+    notes.push(t('Start point: {o}. Trims: {j} jumps (DST). Frame: {f}.', {
+      o: t(s.stitch.origin === 'top-center' ? 'top centre' : 'centre'), j: s.stitch.trimJumps,
+      f: s.hoop === 'none' ? t('not checked') : s.hoop.replace('x', ' × ') + ' mm' }));
     var cv = document.createElement('canvas');
     var blocks = result.blocks;
     OS.tools.operatorSheet(cv, {
-      title: s.name || 'Design',
+      title: s.name || t('Design'),
       file: fileBase(s.name) + '.' + formatExt(s.exportFormat),
-      format: OS.formats.FORMATS[s.exportFormat].label,
+      format: t(OS.formats.FORMATS[s.exportFormat].label),
       stats: st,
       blocks: blocks.map(function (b) {
-        var t = s.threads[b.thread] || {};
-        return { hex: t.hex || '#333333', label: b.label, code: t.code || '' };
+        var th = s.threads[b.thread] || {};
+        return { hex: th.hex || '#333333', label: t(b.label), code: th.code || '' };
       }),
       cmds: result.cmds,
       colorFor: function (i) { var b = blocks[i]; return (b && s.threads[b.thread] && s.threads[b.thread].hex) || '#333'; },
@@ -606,7 +709,8 @@
   }
 
   function openExport() {
-    if (ui.viewer) { toast('Close the viewer to export your own design.'); return; }
+    if (ui.viewer) { toast(t('Close the viewer to export your own design.')); return; }
+    $('exportHint').hidden = true; ui.hintDone = true;
     regenerate();
     var s = OS.dst.stats(ui.result.cmds);
     var hoopTxt = state.hoop === 'none' ? '' : state.hoop.replace('x', ' × ') + ' mm';
@@ -617,17 +721,17 @@
     }
     $('exportSummary').innerHTML =
       '<div><b>' + s.width.toFixed(1) + ' × ' + s.height.toFixed(1) + '</b><span>mm</span></div>' +
-      '<div><b>' + s.stitches.toLocaleString() + '</b><span>stitches</span></div>' +
-      '<div><b>' + ui.result.blocks.length + '</b><span>colour stops</span></div>' +
-      '<div><b>≈ ' + Math.max(1, Math.round(s.stitches / 700)) + ' min</b><span>at 700 stitches/min</span></div>';
+      '<div><b>' + s.stitches.toLocaleString() + '</b><span>' + t('stitches') + '</span></div>' +
+      '<div><b>' + ui.result.blocks.length + '</b><span>' + t('colour stops') + '</span></div>' +
+      '<div><b>≈ ' + Math.max(1, Math.round(s.stitches / 700)) + ' min</b><span>' + t('at 700 stitches/min') + '</span></div>';
     $('exportWarn').hidden = fits && s.stitches > 0;
-    $('exportWarn').textContent = !s.stitches ? 'The design is empty.' : 'Too big for the ' + hoopTxt + ' frame.';
+    $('exportWarn').textContent = !s.stitches ? t('The design is empty.') : t('Too big for the {frame} frame.', { frame: hoopTxt });
     $('exportFormat').value = state.exportFormat;
     $('exportName').value = fileBase() + '.' + formatExt(state.exportFormat);
     $('exportDlg').showModal();
     requestAnimationFrame(function () {
       var cv = $('exportThumb'), r = cv.getBoundingClientRect();
-      OS.render.draw(cv, ui.result.cmds, { colorFor: current().colorFor, width: r.width || 300, height: r.height || 225, pad: 10, fabric: cssVar('--fabric') });
+      OS.render.draw(cv, ui.result.cmds, { colorFor: current().colorFor, width: r.width || 300, height: r.height || 225, pad: 10, fabric: cssVar('--fabric'), realistic: true, dpr: Math.max(2, window.devicePixelRatio || 1) });
     });
   }
 
@@ -657,7 +761,7 @@
     var r = OS.shapes.generate(c.project);
     return { result: r, colors: r.blocks.map(function (b) { return (state.threads[b.thread] || {}).hex; }) };
   }
-  $('calLegend').innerHTML = OS.tools.calibration(state, 'standard').legend.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('');
+  $('calLegend').innerHTML = OS.tools.calibration(state, 'standard').legend.map(function (l) { return '<li>' + esc(t(l)) + '</li>'; }).join('');
   $('calPreview').addEventListener('click', function () {
     var d = calibrationDesign();
     showViewer('Machine test (' + $('calSize').value + ')', d.result.cmds, d.colors);
@@ -681,10 +785,11 @@
 
   function viewerBlocks(s) {
     var blocks = [], colors = ui.viewer.colors, per = OS.tools.stitchesPerBlock(ui.viewer.cmds);
-    for (var i = 0; i < s.colors; i++) blocks.push({ label: 'Colour ' + (i + 1), hex: (colors && colors[i]) || VIEWER_COLORS[i % VIEWER_COLORS.length], stitches: per[i] || 0 });
+    for (var i = 0; i < s.colors; i++) blocks.push({ label: t('Colour {n}', { n: i + 1 }), hex: (colors && colors[i]) || VIEWER_COLORS[i % VIEWER_COLORS.length], stitches: per[i] || 0 });
     return blocks;
   }
   function showViewer(name, cmds, colors) {
+    setPaint(false);
     ui.viewer = { name: name, cmds: cmds, colors: colors || null };
     $('viewerName').textContent = name;
     $('viewerBar').hidden = false;
@@ -701,7 +806,7 @@
     f.arrayBuffer().then(function (buf) {
       var d = OS.formats.read(f.name, buf);
       showViewer(f.name + (d.label ? ' (' + d.label + ')' : ''), d.cmds, d.colors);
-    }).catch(function (err) { toast('Could not read that file: ' + err.message); });
+    }).catch(function (err) { toast(t('Could not read that file:') + ' ' + err.message); });
     e.target.value = '';
   });
   function closeViewer() {
@@ -753,6 +858,7 @@
     else if (a === 'help') $('helpDlg').showModal();
     else if (a === 'install' && installEvt) { installEvt.prompt(); installEvt = null; $('installItem').hidden = true; }
     else if (a === 'toggleUi') setUi(isEasy() ? 'expert' : 'easy');
+    else if (a === 'history') openHistory();
   }
   document.querySelectorAll('[data-act]').forEach(function (b) {
     if (b.tagName === 'BUTTON') b.addEventListener('click', function () { doAct(b.dataset.act); });
@@ -772,13 +878,13 @@
     if (!f) return;
     f.text().then(function (txt) {
       adopt(JSON.parse(txt));
-      toast('Opened ' + f.name);
+      toast(t('Opened {file}', { file: f.name }));
     }).catch(function () { toast('That file is not an Open Stitch project.'); });
     e.target.value = '';
   });
 
   $('resetAll').addEventListener('click', function () {
-    if (!UI.confirmInline('Reset this design to the example?')) return;
+    if (!UI.confirmInline(t('Reset this design to the example?'))) return;
     var name = state.name;
     state = fresh(); state.name = name;
     refreshAll();
@@ -787,6 +893,13 @@
 
   $('themeSel').addEventListener('change', function () { prefs.theme = $('themeSel').value; savePrefs(); applyPrefs(); requestAnimationFrame(redrawAll); });
   $('uiSel').addEventListener('change', function () { setUi($('uiSel').value); });
+  $('langSel').addEventListener('change', function () { setLang($('langSel').value); });
+  $('replayTour').addEventListener('click', function () { $('settingsDlg').close(); prefs.tourDone = false; savePrefs(); startTour(); });
+  $('realView').addEventListener('click', function () {
+    prefs.realistic = prefs.realistic === false;
+    savePrefs(); applyPrefs(); drawPreview();
+  });
+  $('exportHint').addEventListener('click', openExport);
   document.querySelectorAll('.ui-switch [data-ui]').forEach(function (b) {
     b.addEventListener('click', function () { if (prefs.ui !== b.dataset.ui) setUi(b.dataset.ui); });
   });
@@ -801,7 +914,7 @@
     var list = OS.projects.list();
     $('projectGrid').innerHTML = list.map(function (p) {
       return '<div class="card-btn project-card' + (p.id === currentId ? ' on' : '') + '" data-id="' + esc(p.id) + '">' +
-        '<canvas></canvas><b>' + esc(p.name || 'Untitled') + '</b><small>' + (p.mode === 'shapes' ? 'Shapes' : 'Border') + ' · ' +
+        '<canvas></canvas><b>' + esc(p.name || t('Untitled')) + '</b><small>' + t(p.mode === 'shapes' ? 'Shapes' : 'Border') + ' · ' +
         new Date(p.updated).toLocaleDateString() + '</small>' +
         '<div class="acts"><button class="ibtn" data-pa="open" title="Open" aria-label="Open"><svg class="ic"><use href="#i-folder"/></svg></button>' +
         '<button class="ibtn" data-pa="dup" title="Duplicate" aria-label="Duplicate"><svg class="ic"><use href="#i-copy"/></svg></button>' +
@@ -816,7 +929,7 @@
           var s = sanitize(OS.projects.load(id));
           var r = s.mode === 'shapes' ? OS.shapes.generate(s) : OS.generator.generate(s);
           var cv = card.querySelector('canvas'), rc = cv.getBoundingClientRect();
-          OS.render.draw(cv, r.cmds, { colorFor: function (k) { var b = r.blocks[k]; return (b && s.threads[b.thread] && s.threads[b.thread].hex) || '#333'; }, width: rc.width || 180, height: rc.height || 135, pad: 8, fabric: cssVar('--fabric') });
+          OS.render.draw(cv, r.cmds, { colorFor: function (k) { var b = r.blocks[k]; return (b && s.threads[b.thread] && s.threads[b.thread].hex) || '#333'; }, width: rc.width || 180, height: rc.height || 135, pad: 8, fabric: cssVar('--fabric'), realistic: true, dpr: Math.max(2, window.devicePixelRatio || 1) });
         } catch (e) { /* thumbnail only */ }
       }, 30 * i);
       card.addEventListener('click', function (e) {
@@ -826,12 +939,135 @@
         else if (a === 'dup') { OS.projects.duplicate(id); openProjects(); }
         else if (a === 'del') {
           if (id === currentId) { toast('Open another design before deleting this one.'); return; }
-          if (!UI.confirmInline('Delete this design?')) return;
+          if (!UI.confirmInline(t('Delete this design?'))) return;
           OS.projects.remove(id); openProjects();
         }
       });
     });
   }
+
+  /* ---------- painting motifs on the stage ---------- */
+
+  // target of the motif editor: the border (border mode) or a band shape
+  function motifTarget() {
+    var el = ui.bandEl;
+    if (el) {
+      return {
+        motif: el.motif, setMotif: function (m) { el.motif = m; }, gap: el.gap, setGap: function (g) { el.gap = g; },
+        cell: el.cell, mirrorAlternate: el.mirrorAlternate
+      };
+    }
+    return {
+      motif: state.motif, setMotif: function (m) { state.motif = m; }, gap: state.layout.gap,
+      setGap: function (g) { state.layout.gap = g; $('gap').value = g; }, cell: state.layout.cell, mirrorAlternate: state.layout.mirrorAlternate
+    };
+  }
+
+  function setPaint(on) {
+    ui.paint = !!on;
+    if (!on) ui.bandEl = null;
+    $('stage').classList.toggle('painting', ui.paint);
+    $('motifStage').hidden = !ui.paint;
+    document.body.classList.toggle('band-edit', !!ui.bandEl);
+    $('bandBanner').hidden = !ui.bandEl;
+    document.querySelectorAll('#stageView [data-view]').forEach(function (b) {
+      var onb = (b.dataset.view === 'paint') === ui.paint;
+      b.classList.toggle('on', onb); b.setAttribute('aria-selected', onb);
+    });
+    $('exportHint').hidden = true;
+    if (ui.paint) {
+      OS.motifEditor.syncSize();
+      showTab('design');
+      requestAnimationFrame(OS.motifEditor.draw);
+    } else {
+      regenerate();
+      OS.shapeEditor.refresh();
+    }
+  }
+  document.querySelectorAll('#stageView [data-view]').forEach(function (b) {
+    b.addEventListener('click', function () { setPaint(b.dataset.view === 'paint'); });
+  });
+  function editBand(el) {
+    if (!el || el.kind !== 'band') return;
+    ui.bandEl = el;
+    setPaint(true);
+  }
+  $('bandDone').addEventListener('click', function () { setPaint(false); });
+
+  /* ---------- phone sheet: drag the handle to resize ---------- */
+
+  (function () {
+    var h = $('sheetHandle'), start = null;
+    h.addEventListener('pointerdown', function (e) {
+      start = { y: e.clientY, h: $('inspector').getBoundingClientRect().height };
+      try { h.setPointerCapture(e.pointerId); } catch (er) { /* ignore */ }
+    });
+    h.addEventListener('pointermove', function (e) {
+      if (!start) return;
+      var nh = Math.max(120, Math.min(window.innerHeight * 0.9, start.h + (start.y - e.clientY)));
+      document.documentElement.style.setProperty('--sheet-h', nh + 'px');
+    });
+    var end = function (e) {
+      if (!start) return;
+      var moved = Math.abs(e.clientY - start.y);
+      var hNow = $('inspector').getBoundingClientRect().height;
+      start = null;
+      if (moved < 6 || hNow < 170) {
+        document.body.classList.remove('sheet-open');
+        document.documentElement.style.removeProperty('--sheet-h');
+        var pane = document.querySelector('.pane.on');
+        if (pane) showTab(pane.dataset.pane);
+      }
+    };
+    h.addEventListener('pointerup', end);
+    h.addEventListener('pointercancel', end);
+  })();
+
+  /* ---------- first-use tour ---------- */
+
+  var tour = null;
+  function tourSteps() {
+    var phone = window.innerWidth <= 860;
+    var steps = [];
+    if (isShapes()) steps.push({ el: phone ? '#fabAdd' : '#addShapes', side: phone ? 'top' : 'right', text: 'Add shapes, text and cross-stitch bands from here. Click a shape on the canvas to select it.' });
+    else steps.push({ el: '#stageView', side: 'bottom', text: 'Switch to Paint motif to draw the cross-stitch squares on the big canvas.' });
+    steps.push({ el: phone ? '#mobilebar' : '.tabs', side: phone ? 'top' : 'left', text: 'Change the selected shape, the colours and the machine settings in these panels.' });
+    steps.push({ el: '#exportBtn', side: 'bottom', text: 'When it looks right, export the file for your machine and its colour sheet.' });
+    if (!phone) steps.push({ el: '.ui-switch', side: 'bottom', text: 'Need more control? Expert mode shows every tool and setting.' });
+    return steps;
+  }
+  function startTour() {
+    if (document.querySelector('dialog[open]')) return;
+    tour = { steps: tourSteps(), i: 0 };
+    showTourStep();
+  }
+  function showTourStep() {
+    document.querySelectorAll('.tour-glow').forEach(function (e) { e.classList.remove('tour-glow'); });
+    if (!tour || tour.i >= tour.steps.length) { endTour(); return; }
+    var st = tour.steps[tour.i], target = document.querySelector(st.el), box = $('tour');
+    if (!target || !target.getBoundingClientRect().width) { tour.i++; showTourStep(); return; }
+    target.classList.add('tour-glow');
+    $('tourText').textContent = t(st.text);
+    $('tourStep').textContent = (tour.i + 1) + ' / ' + tour.steps.length;
+    $('tourNext').textContent = t(tour.i === tour.steps.length - 1 ? 'Done' : 'Next');
+    box.hidden = false;
+    box.dataset.side = st.side;
+    var r = target.getBoundingClientRect(), bw = box.offsetWidth, bh = box.offsetHeight, x, y;
+    if (st.side === 'right') { x = r.right + 12; y = r.top; }
+    else if (st.side === 'left') { x = r.left - bw - 12; y = r.top; }
+    else if (st.side === 'top') { x = r.left + r.width / 2 - 40; y = r.top - bh - 12; }
+    else { x = r.right - bw; y = r.bottom + 12; }
+    box.style.left = Math.max(8, Math.min(window.innerWidth - bw - 8, x)) + 'px';
+    box.style.top = Math.max(8, Math.min(window.innerHeight - bh - 8, y)) + 'px';
+  }
+  function endTour() {
+    document.querySelectorAll('.tour-glow').forEach(function (e) { e.classList.remove('tour-glow'); });
+    $('tour').hidden = true;
+    tour = null;
+    prefs.tourDone = true; savePrefs();
+  }
+  $('tourNext').addEventListener('click', function () { if (tour) { tour.i++; showTourStep(); } });
+  $('tourSkip').addEventListener('click', endTour);
 
   /* ---------- keyboard ---------- */
 
@@ -846,7 +1082,8 @@
     if (mod && !typing && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (mod && !typing && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return; }
     if (typing || ui.viewer) return;
-    if (!isShapes()) {
+    if (ui.paint && e.key === 'Escape') { setPaint(false); return; }
+    if (!isShapes() || ui.paint) {
       var tools = { b: 'paint', e: 'erase', g: 'fill' };
       if (!mod && tools[e.key]) OS.motifEditor.setTool(tools[e.key]);
       return;
@@ -894,9 +1131,16 @@
     exportDesign: exportDesign,
     exportSheet: exportSheet,
     setFabric: function (id) { applyFabric(id); fillFabrics(); },
+    motifTarget: motifTarget,
+    paintView: function () { return !!ui.paint; },
+    editBand: editBand,
+    onFirstEdit: function () {},
+    afterGuide: function () { if (!prefs.tourDone) setTimeout(startTour, 400); },
     setFormat: function (f) { state.exportFormat = f; save(); }
   };
+  OS.i18n.set(prefs.lang);
   applyPrefs();
+  OS.colors.init();
   OS.motifEditor.init(api);
   OS.shapeEditor.init(api);
   OS.wizard.init(api);
@@ -911,7 +1155,9 @@
   regenerate();
   recordHistory(true);
   syncUndo();
-  $('savedState').textContent = 'Saved';
+  $('savedState').textContent = t('Saved');
+  renderPalettes();
   requestAnimationFrame(drawPreview);
   if (firstRun && isEasy()) OS.wizard.open();
+  else if (!prefs.tourDone) setTimeout(startTour, 700);
 })();

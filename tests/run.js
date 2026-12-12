@@ -394,6 +394,41 @@ test('plain thread names', function () {
   assert(OS.templates.threadName('#2e9e5b') === 'Green', OS.templates.threadName('#2e9e5b'));
 });
 
+test('cross-stitch band shape sews next to text, and its motif drives the stitches', function () {
+  var band = OS.shapes.makeElement('band', { repeats: 4, cell: 2, thread: 0 });
+  var text = OS.shapes.makeElement('text', { text: 'AB', y: 20, thread: 1 });
+  var r = OS.shapes.generate(shapeProject([band, text]));
+  var s = OS.dst.stats(r.cmds);
+  assert(s.stitches > 400, 'stitches ' + s.stitches);
+  var b = OS.dst.bounds(r.cmds.filter(function (c) { return c.t === 'stitch'; }));
+  assert(b.maxX - b.minX > 4 * 2 * band.motif.w * 0.9, 'band too short');
+  var m2 = JSON.parse(JSON.stringify(band)); m2.motif.cells = m2.motif.cells.map(function () { return -1; });
+  m2.motif.cells[0] = 0;
+  var r2 = OS.shapes.generate(shapeProject([m2]));
+  assert(OS.dst.stats(r2.cmds).stitches < s.stitches / 4, 'editing the band motif changes the stitches');
+});
+
+test('interface text: French dictionary and fallbacks', function () {
+  globalThis.window = globalThis;
+  var store = OS.i18n;
+  require(path.join(__dirname, '..', 'js', 'i18n.js'));
+  require(path.join(__dirname, '..', 'js', 'i18n-fr.js'));
+  var I = globalThis.OpenStitch.i18n;
+  assert(I.t('Export') === 'Export', 'English by default');
+  // set() also translates the page; in Node there is none, so switch through a stub
+  var doc = globalThis.document; globalThis.document = { body: null, documentElement: {}, createTreeWalker: function () { return { nextNode: function () { return null; } }; } };
+  try { I.set('fr'); } catch (e) { /* no DOM */ }
+  assert(I.get() === 'fr', 'language switch');
+  assert(I.t('Export') === 'Exporter', 'French word');
+  assert(I.t('Fits your {w} × {h} mm frame.', { w: 130, h: 180 }) === 'Tient dans votre cadre de 130 × 180 mm.', 'placeholders');
+  assert(I.t('A phrase nobody translated') === 'A phrase nobody translated', 'fallback to English');
+  assert(OS.templates.threadName('#2e9e5b') === 'Vert', 'thread names follow the language');
+  try { I.set('en'); } catch (e) { /* no DOM */ }
+  globalThis.document = doc;
+  if (!store) delete globalThis.OpenStitch.i18n;
+  assert(OS.templates.threadName('#2e9e5b') === 'Green', 'back to English');
+});
+
 // Optional: decode real DST files given on the command line.
 process.argv.slice(2).forEach(function (f) {
   test('decode ' + path.basename(f), function () {

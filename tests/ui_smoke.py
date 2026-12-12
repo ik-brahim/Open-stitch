@@ -8,7 +8,10 @@ Open Stitch — browser smoke test (Playwright, Chromium).
 Walks the "New design" guide in Easy mode, then exercises the Expert editor
 (lettering, SVG import, multi-select, undo/redo, zoom), every export format,
 the operator sheet, the machine test, fabric presets, My designs, the file
-viewer, the phone layout and dark mode. Fails on any page or console error.
+viewer, the phone layout and dark mode; and the v5 interface: the first-use
+tour, painting a band's motif on the stage, colour swatches and palettes,
+the shape menu, version history, the realistic view and the French
+interface. Fails on any page or console error.
 """
 import asyncio, os, pathlib, shutil, sys, tempfile
 
@@ -80,9 +83,28 @@ async def main():
         dl = await d.value
         check(dl.suggested_filename.endswith('.DST'), f'guide: download from the export step ({dl.suggested_filename})')
         await pg.click('[data-wz=done]')
-        await pg.wait_for_timeout(500)
+        await pg.wait_for_timeout(900)
         check('Brahim' in await pg.input_value('#designName'), 'guide result opens in the editor')
+        check(not await pg.locator('#tour').is_hidden(), 'first-use tour starts after the guide')
         await shot(pg, 'd2-easy-editor')
+        for _ in range(5):
+            if await pg.locator('#tour').is_hidden():
+                break
+            await pg.click('#tourNext')
+            await pg.wait_for_timeout(150)
+        check(await pg.locator('#tour').is_hidden(), 'tour can be stepped through')
+
+        # colours: swatch popover on a thread, palettes
+        await pg.click('[data-tab=threads]')
+        await pg.click('#threadList .thread-row .sw-btn >> nth=0')
+        check(not await pg.locator('#colorPop').is_hidden(), 'thread colour opens the swatch popover')
+        await pg.click('#colorGrid button >> nth=3')
+        await pg.wait_for_timeout(300)
+        check(await pg.locator('#colorPop').is_hidden(), 'picking a swatch closes the popover')
+        await pg.click('#paletteList .palette >> nth=1')
+        await pg.wait_for_timeout(300)
+        check('Palette' in await pg.inner_text('.toast'), 'palette applied')
+        await pg.click('[data-tab=design]')
 
         # Expert mode
         await pg.click('.ui-switch [data-ui=expert]')
@@ -113,6 +135,30 @@ async def main():
         await pg.click('#undoBtn'); await pg.wait_for_timeout(300)
         check(after_del < before == after_undo and after_redo == after_del and await pg.locator('#layerList .layer').count() == before,
               f'delete / undo / redo / undo ({before} {after_del} {after_undo} {after_redo})')
+        # cross-stitch band: paint its motif on the stage
+        await pg.click('#addShapes [data-kind=band]')
+        await pg.click('[data-tab=design]')
+        await pg.wait_for_timeout(300)
+        stats0 = await pg.inner_text('#stats')
+        await pg.click('#shapeProps >> text=Paint motif on the canvas')
+        await pg.wait_for_timeout(300)
+        check(not await pg.locator('#bandBanner').is_hidden() and not await pg.locator('#motifStage').is_hidden(), 'band motif opens on the stage')
+        await shot(pg, 'd3-band-paint')
+        mb = await pg.locator('#motifStage').bounding_box()
+        await pg.mouse.click(mb['x'] + mb['width'] / 2 + 3, mb['y'] + mb['height'] / 2 + 3)
+        await pg.mouse.click(mb['x'] + mb['width'] / 2 - 30, mb['y'] + mb['height'] / 2 - 30)
+        await pg.click('#bandDone')
+        await pg.wait_for_timeout(400)
+        check(await pg.locator('#bandBanner').is_hidden() and await pg.inner_text('#stats') != stats0, 'painted band motif changes the design')
+        # shape menu (right-click)
+        pb = await pg.locator('#preview').bounding_box()
+        await pg.click('#zoomFit')
+        await pg.wait_for_timeout(200)
+        await pg.mouse.click(pb['x'] + pb['width'] / 2, pb['y'] + pb['height'] / 2, button='right')
+        await pg.wait_for_timeout(200)
+        check(not await pg.locator('#ctxMenu').is_hidden(), 'right-click opens the shape menu')
+        await shot(pg, 'd3-context-menu')
+        await pg.keyboard.press('Escape')
         await pg.click('#zoomIn'); await pg.click('#zoomIn'); await pg.click('#zoomFit')
         box = await pg.locator('#preview').bounding_box()
         cx, cy = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
@@ -147,6 +193,25 @@ async def main():
             shutil.copy(tmp / 'sheet.png', shots / 'operator-sheet.png')
         await pg.click('#exportDlg [data-close]')
 
+        # version history
+        await pg.click('#menuBtn'); await pg.click('[data-act=history]')
+        await pg.fill('#versionName', 'Before machine')
+        await pg.click('#saveVersion')
+        await pg.wait_for_timeout(200)
+        n_versions = await pg.locator('#versionList .version').count()
+        check(n_versions >= 2 and 'Before machine' in await pg.inner_text('#versionList'), f'version history saves versions ({n_versions}, export adds one)')
+        await shot(pg, 'd4-history')
+        await pg.click('#versionList .version >> nth=0 >> button')
+        await pg.wait_for_timeout(300)
+        check('Restored' in await pg.inner_text('.toast'), 'restore a version')
+
+        # realistic view toggle
+        await pg.click('#realView')
+        await pg.wait_for_timeout(200)
+        await shot(pg, 'd4-flat-view')
+        await pg.click('#realView')
+        check(await pg.evaluate("document.getElementById('realView').classList.contains('on')"), 'realistic view toggles')
+
         # machine tab: profile, test file, fabric preset
         await pg.click('[data-tab=machine]')
         check(await pg.input_value('#profile') == 'files' and await pg.input_value('#hoop') == '510x420', 'default profile comes from your DST files')
@@ -167,6 +232,25 @@ async def main():
         await pg.wait_for_timeout(400)
         check('stitches' in await pg.inner_text('#stats'), 'border mode renders')
         await shot(pg, 'd6-border')
+        await pg.click('#stageView [data-view=paint]')
+        await pg.wait_for_timeout(300)
+        check(not await pg.locator('#motifStage').is_hidden() and not await pg.locator('#motifPanel').is_hidden(), 'border motif paints on the stage')
+        await shot(pg, 'd6-border-paint')
+        await pg.click('#stageView [data-view=preview]')
+
+        # French interface
+        await pg.click('#menuBtn'); await pg.click('[data-act=settings]')
+        await pg.select_option('#langSel', 'fr')
+        await pg.wait_for_timeout(300)
+        await pg.click('#settingsDlg [data-close]')
+        check('Exporter' in await pg.inner_text('#exportBtn') and 'points' in await pg.inner_text('#stats'), 'French interface')
+        await pg.click('.modes [data-set-mode=shapes]')
+        await pg.wait_for_timeout(300)
+        await shot(pg, 'f1-french')
+        await pg.click('#menuBtn'); await pg.click('[data-act=settings]')
+        await pg.select_option('#langSel', 'en')
+        await pg.click('#settingsDlg [data-close]')
+        check('Export' == (await pg.inner_text('#exportBtn')).strip(), 'back to English')
 
         # My designs and persistence
         await pg.click('#projectsBtn')
@@ -179,6 +263,16 @@ async def main():
         await pg.wait_for_timeout(500)
         check('Brahim' in await pg.input_value('#designName') and await pg.locator('#wizard').get_attribute('open') is None,
               'design and Expert mode kept after reload, no guide')
+        await ctx.close()
+
+        # ---------------- French device ----------------
+        ctx = await browser.new_context(viewport={'width': 1280, 'height': 800}, locale='fr-FR')
+        pg = await ctx.new_page()
+        watch(pg, 'french')
+        await pg.goto(URL)
+        await pg.wait_for_timeout(400)
+        check('Que voulez-vous' in await pg.inner_text('#wzTitle'), 'French device gets the French guide')
+        await shot(pg, 'f2-french-guide')
         await ctx.close()
 
         # ---------------- desktop, dark ----------------
@@ -216,6 +310,13 @@ async def main():
         check(await pg.evaluate("document.body.classList.contains('sheet-open')"), 'phone: panel opens as a bottom sheet')
         check('Heart' in await pg.inner_text('#shapeProps'), 'phone: added shape is selected')
         await shot(pg, 'p2-sheet')
+        hb = await pg.locator('#sheetHandle').bounding_box()
+        h0 = (await pg.locator('#inspector').bounding_box())['height']
+        await pg.mouse.move(hb['x'] + hb['width'] / 2, hb['y'] + 4)
+        await pg.mouse.down(); await pg.mouse.move(hb['x'] + hb['width'] / 2, hb['y'] - 150, steps=5); await pg.mouse.up()
+        await pg.wait_for_timeout(200)
+        h1 = (await pg.locator('#inspector').bounding_box())['height']
+        check(h1 > h0 + 100, f'phone: drag the sheet handle to resize ({h0:.0f} → {h1:.0f})')
         ex = await pg.locator('#exportBtn').bounding_box()
         check(ex and ex['x'] + ex['width'] <= 390, 'phone: export button fits on screen')
         await ctx.close()

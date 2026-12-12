@@ -71,6 +71,11 @@
       <symbol id="i-test" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM8 8v8M12 8v8M16 8v4"/></symbol>
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
       <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+      <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 013 0V11M11 10.5V4a1.5 1.5 0 013 0v7M14 10.5V5.5a1.5 1.5 0 013 0v7M17 11a1.5 1.5 0 013 0v3a7 7 0 01-7 7h-1a6 6 0 01-5-2.7L4 14.5a1.5 1.5 0 012.4-1.8L8 14.5"/></symbol>
+      <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></symbol>
+      <symbol id="i-history" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 102.5-6M3.5 4v4h4M12 7.5V12l3 2"/></symbol>
+      <symbol id="i-band" viewBox="0 0 24 24"><path d="M3 6h18M3 18h18M5 9l3 3-3 3M10 9l3 3-3 3M15 9l3 3-3 3"/></symbol>
+      <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18c1.2 0 1.8-.8 1.8-1.7 0-1-.8-1.4-.8-2.3 0-1 .8-1.7 1.8-1.7H17a4 4 0 004-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/></symbol>
       <symbol id="i-install" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M12 7v7M9 11l3 3 3-3"/></symbol>
     </defs>
   </svg>
@@ -109,6 +114,7 @@
       <hr>
       <label role="menuitem"><svg class="ic"><use href="#i-eye"/></svg>Open embroidery file…<input type="file" id="openDst" accept=".dst,.DST,.pes,.PES,.exp,.EXP,.jef,.JEF" hidden></label>
       <label role="menuitem"><svg class="ic"><use href="#i-import"/></svg>Import SVG…<input type="file" id="svgFileMenu" accept=".svg,image/svg+xml" hidden></label>
+      <button role="menuitem" data-act="history"><svg class="ic"><use href="#i-history"/></svg>Version history…</button>
       <button role="menuitem" data-act="saveProject"><svg class="ic"><use href="#i-file"/></svg>Save project file</button>
       <label role="menuitem"><svg class="ic"><use href="#i-folder"/></svg>Open project file…<input type="file" id="openProject" accept=".json,application/json" hidden></label>
       <hr>
@@ -126,6 +132,7 @@
     <nav class="rail" aria-label="Tools">
       <div class="rail-group" data-mode="shapes">
         <button class="rail-btn on" id="toolSelect" title="Select (V)"><svg class="ic"><use href="#i-select"/></svg><span>Select</span></button>
+        <button class="rail-btn" id="toolHand" title="Pan (H, or hold Space)"><svg class="ic"><use href="#i-hand"/></svg><span>Pan</span></button>
         <div class="rail-sep"></div>
         <div id="addShapes" class="rail-tools"></div>
         <div class="rail-sep"></div>
@@ -146,8 +153,22 @@
         <button class="btn small" id="closeViewer">Back to my design</button>
       </div>
       <div class="canvas-wrap" id="canvasWrap">
-        <canvas id="preview"></canvas>
+        <canvas id="preview" tabindex="0" role="img" aria-label="Design preview"></canvas>
+        <canvas id="motifStage" hidden aria-label="Motif grid: paint squares here"></canvas>
+        <div class="marquee" id="marquee" hidden></div>
+        <input class="inline-text" id="inlineText" hidden maxlength="200" aria-label="Edit text">
       </div>
+      <div class="stage-view" id="stageView" role="tablist" aria-label="View">
+        <button data-view="preview" class="on" role="tab"><svg class="ic"><use href="#i-eye"/></svg><span>Preview</span></button>
+        <button data-view="paint" role="tab"><svg class="ic"><use href="#i-brush"/></svg><span>Paint motif</span></button>
+      </div>
+      <div class="edit-banner" id="bandBanner" hidden>
+        <svg class="ic"><use href="#i-brush"/></svg><span>Painting the band's motif</span>
+        <button class="btn small primary" id="bandDone">Done</button>
+      </div>
+      <button class="hint-chip" id="exportHint" hidden><svg class="ic"><use href="#i-check"/></svg><span>Looks good? Export it</span></button>
+      <div class="menu ctx" id="ctxMenu" role="menu" hidden></div>
+      <div class="sr-only" id="live" aria-live="polite"></div>
       <div class="float-tools">
         <button class="ibtn" id="zoomOut" title="Zoom out (-)" aria-label="Zoom out" data-mode="shapes"><svg class="ic"><use href="#i-minus"/></svg></button>
         <button class="ibtn" id="zoomFit" title="Fit design (0)" aria-label="Fit design" data-mode="shapes"><svg class="ic"><use href="#i-fit"/></svg></button>
@@ -156,6 +177,7 @@
         <button class="ibtn toggle" id="zoomHoop" title="Show whole hoop" aria-label="Show whole hoop" data-mode="shapes"><svg class="ic"><use href="#i-hoop"/></svg></button>
         <label class="ibtn toggle x-only" title="Snap to 0.5 mm" data-mode="shapes"><input type="checkbox" id="snapGrid" checked hidden><svg class="ic"><use href="#i-magnet"/></svg></label>
         <label class="ibtn toggle x-only" title="Show jumps"><input type="checkbox" id="showJumps" hidden><svg class="ic"><use href="#i-jumps"/></svg></label>
+        <button class="ibtn toggle" id="realView" title="Realistic thread view" aria-label="Realistic thread view"><svg class="ic"><use href="#i-sparkle"/></svg></button>
       </div>
       <div class="hoop-warn" id="hoopWarn" hidden></div>
       <div class="simbar">
@@ -190,10 +212,11 @@
             </div>
           </div>
 
-          <!-- border: motif and layout -->
-          <div data-mode="border">
+          <!-- motif (border mode, or a band shape being painted) -->
+          <div class="motif-panel" id="motifPanel">
             <div class="section">
               <h3>Motif</h3>
+              <p class="hint">Paint the squares on the big canvas. Neighbouring repeats are shown faded.</p>
               <div class="row">
                 <label class="field grow">Start from <select id="presetSel"></select></label>
                 <button class="btn small" id="loadPreset">Load</button>
@@ -207,7 +230,6 @@
                 </div>
                 <label class="check"><input type="checkbox" id="mirrorPaint" checked> Mirror while painting</label>
               </div>
-              <div class="grid-wrap"><canvas id="motifCanvas"></canvas></div>
               <div class="row">
                 <label class="field num">Width <input type="number" id="motifW" min="1" max="60"></label>
                 <label class="field num">Height <input type="number" id="motifH" min="1" max="60"></label>
@@ -216,6 +238,10 @@
                 <button class="btn small danger" id="clearMotif">Clear</button>
               </div>
             </div>
+          </div>
+
+          <!-- border: layout and frame -->
+          <div data-mode="border">
             <div class="section">
               <h3>Layout</h3>
               <div class="row">
@@ -227,7 +253,7 @@
               <label class="check x-only"><input type="checkbox" id="mirrorAlt"> Mirror every second repeat</label>
               <label class="check"><input type="checkbox" id="cycleOn"> Change colour on each repeat</label>
               <div class="sub" id="cycleBox">
-                <label class="field x-only">Colour to change <select id="cycleThread"></select></label>
+                <div class="field x-only">Colour to change <select id="cycleThread" class="sw-src"></select></div>
                 <div class="hint">Colour order (tap in order):</div>
                 <div class="threads-pick" id="cycleSeq"></div>
               </div>
@@ -244,20 +270,12 @@
                     <option value="checker">Dotted crosses</option>
                   </select>
                 </label>
-                <label class="field">Colour <select id="frameThread"></select></label>
+                <div class="field">Colour <select id="frameThread" class="sw-src"></select></div>
                 <label class="field num x-only">Gap <input type="number" id="frameGap" min="0" max="10"></label>
               </div>
             </div>
           </div>
 
-          <div class="section">
-            <h3>Placement outline</h3>
-            <label class="check"><input type="checkbox" id="outlineOn"> Sew an outline first (the machine stops after it)</label>
-            <div class="row x-only">
-              <label class="field num">Margin (mm) <input type="number" id="outlineMargin" min="0" max="50" step="0.5"></label>
-              <label class="field">Colour <select id="outlineThread"></select></label>
-            </div>
-          </div>
         </section>
 
         <!-- Layers -->
@@ -285,6 +303,12 @@
             <p class="hint">Pick the colours you will load on the machine. The code is your thread brand's number (optional, printed on the operator sheet).</p>
             <div id="threadList" class="thread-list"></div>
             <button class="btn small" id="addThread"><svg class="ic"><use href="#i-plus"/></svg>Add thread</button>
+          </div>
+          <div class="section">
+            <h3>Palettes</h3>
+            <p class="hint">Apply a set of colours to your threads, in order.</p>
+            <div class="palette-list" id="paletteList"></div>
+            <button class="btn small" id="savePalette"><svg class="ic"><use href="#i-palette"/></svg>Save my colours as a palette</button>
           </div>
         </section>
 
@@ -349,6 +373,14 @@
               </label>
             </div>
             <label class="check"><input type="checkbox" id="tie"> Tie-in / tie-off stitches</label>
+          </div>
+          <div class="section">
+            <h3>Placement outline</h3>
+            <label class="check"><input type="checkbox" id="outlineOn"> Sew an outline first (the machine stops after it)</label>
+            <div class="row x-only">
+              <label class="field num">Margin (mm) <input type="number" id="outlineMargin" min="0" max="50" step="0.5"></label>
+              <div class="field">Colour <select id="outlineThread" class="sw-src"></select></div>
+            </div>
           </div>
           <div class="section">
             <h3>Machine test</h3>
@@ -455,6 +487,12 @@
           <option value="dark">Dark</option>
         </select>
       </label>
+      <label class="field">Language
+        <select id="langSel" data-no-i18n>
+          <option value="en">English</option>
+          <option value="fr">Français</option>
+        </select>
+      </label>
       <label class="field">Interface
         <select id="uiSel">
           <option value="easy">Easy — guided, essential options only</option>
@@ -462,10 +500,35 @@
         </select>
       </label>
       <div class="row">
+        <button class="btn small" id="replayTour"><svg class="ic"><use href="#i-help"/></svg>Show the tips again</button>
         <button class="btn small danger" id="resetAll"><svg class="ic"><use href="#i-trash"/></svg>Reset this design</button>
       </div>
     </div>
   </dialog>
+
+  <dialog class="dlg" id="historyDlg" aria-labelledby="hsTitle">
+    <header class="dlg-head">
+      <div><h2 id="hsTitle">Version history</h2><p class="hint">Named versions of this design. Restoring keeps a copy of the current state.</p></div>
+      <button class="ibtn" data-close aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="dlg-body">
+      <div class="row">
+        <label class="field grow">Name <input id="versionName" maxlength="40" placeholder="e.g. Before changing colours"></label>
+        <button class="btn primary" id="saveVersion"><svg class="ic"><use href="#i-history"/></svg>Save this version</button>
+      </div>
+      <div class="version-list" id="versionList"></div>
+    </div>
+  </dialog>
+
+  <div class="popover" id="colorPop" hidden role="dialog" aria-label="Choose a colour">
+    <div class="pop-grid" id="colorGrid"></div>
+    <label class="btn small"><svg class="ic"><use href="#i-palette"/></svg>Custom colour… <input type="color" id="colorCustom" hidden></label>
+  </div>
+
+  <div class="tour" id="tour" hidden role="dialog" aria-live="polite">
+    <div class="tour-text" id="tourText"></div>
+    <div class="tour-foot"><span id="tourStep"></span><button class="btn small ghost" id="tourSkip">Skip</button><button class="btn small primary" id="tourNext">Next</button></div>
+  </div>
 
   <dialog class="dlg" id="helpDlg" aria-labelledby="hpTitle">
     <header class="dlg-head">
@@ -490,12 +553,18 @@
         <tr><td><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></td><td>Zoom in, out, fit</td></tr>
         <tr><td><kbd>Esc</kbd></td><td>Clear selection</td></tr>
         <tr><td>Shift-click</td><td>Add to selection</td></tr>
-        <tr><td>Drag empty space / pinch</td><td>Pan / zoom</td></tr>
+        <tr><td>Drag on empty space</td><td>Select an area</td></tr>
+        <tr><td><kbd>Space</kbd> + drag, <kbd>H</kbd>, two fingers</td><td>Pan / zoom</td></tr>
+        <tr><td>Right-click / long press</td><td>Shape menu</td></tr>
+        <tr><td>Double-click text</td><td>Edit it on the canvas</td></tr>
+        <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Select the previous / next shape</td></tr>
       </table>
       <p class="hint">Always test-sew a new design on scrap fabric first. Open Stitch is free software — <a href="https://github.com/ik-brahim/Open-stitch" target="_blank" rel="noopener">source on GitHub</a>.</p>
     </div>
   </dialog>
 
+  <script src="js/i18n.js"></script>
+  <script src="js/i18n-fr.js"></script>
   <script src="js/motifs.js"></script>
   <script src="js/dst.js"></script>
   <script src="js/generator.js"></script>
@@ -512,6 +581,7 @@
   <script src="js/motif-editor.js"></script>
   <script src="js/shape-editor.js"></script>
   <script src="js/projects.js"></script>
+  <script src="js/colors.js"></script>
   <script src="js/wizard.js"></script>
   <script src="js/app.js"></script>
 </body>

@@ -16,6 +16,20 @@ Switch at any time with the **Easy / Expert** control in the top bar.
 
 The look follows the device's light or dark setting. You can force light or dark in **Settings**.
 
+**English and French.** The interface opens in French on French devices; switch any time under **Settings → Language**.
+
+## Working on the canvas (version 5)
+
+- **Paint motifs on the big canvas.** In border mode, switch the stage to **Paint motif**: the squares are drawn full size, with the neighbouring repeats shown faded so the rhythm of the border is visible while you paint.
+- **Cross-stitch bands as shapes.** A *Band* is a cross-stitch border you can place next to text and satin shapes in one design. Double-click it (or use **Paint motif on the canvas**) to edit its motif.
+- **Direct editing.** Drag on empty space to select an area. Right-click or long-press a shape for its menu (duplicate, sewing order, colour, delete). Double-click text to type on the canvas. Side handles stretch a shape in one direction. `[` and `]` step through the shapes.
+- **Colours.** Every colour choice is a row of swatches. Thread colours open a palette of common thread shades. Ready palettes (Classic, Moroccan, Pastel…) recolour your threads in one tap, and you can save your own.
+- **Realistic view.** The preview shows thread sheen and fabric weave; the sparkle button switches to a flat view.
+- **Version history.** Save named versions of a design and restore any of them. A version is also kept every time you export.
+- **Guidance.** A short tour on first use, tips in the guide, and an "Export it" hint in Easy mode once the design is ready.
+- **Phone.** The bottom sheet can be dragged taller or shorter; add shapes with the + button.
+- **Accessibility.** Selections are announced to screen readers, and the preview describes the design's size, stitches and colours.
+
 **Templates:**
 - 7 cross-stitch borders
 - name, round badge, monogram and two-line text
@@ -37,7 +51,7 @@ The default profile was read from the DST files the project started with:
 
 Other profiles: generic commercial multi-needle, Brother/Baby Lock (PES, 130 × 180), Janome (JEF, 140 × 200), Bernina (EXP, 145 × 255).
 
-> **Versions.** `release/v2` is the frozen version 2. `v3-dev` is version 3. Version 4 (this redesign) is developed on `v4-dev`.
+> **Versions.** `release/v2` is the frozen version 2. `v3-dev` is version 3, `v4-dev` version 4. Version 5 (canvas editing, French, version history) is developed on `v5-dev`.
 
 ## Before you sew: the machine test
 
@@ -57,7 +71,7 @@ Enter the best values in the **Machine** tab, then **Save current settings as "M
 ## Features
 
 ### Shapes mode
-- **Shapes**: leaf, petal, drop, circle/ellipse, heart, star, ring, spiral, free curve with handles, and **text**.
+- **Shapes**: leaf, petal, drop, circle/ellipse, heart, star, ring, spiral, free curve with handles, cross-stitch **band**, and **text**.
 - **Stitch types**:
   - Satin columns with taper, pull compensation and short stitches on tight curves.
   - Split satin, a "fishbone" style with a vein.
@@ -138,7 +152,7 @@ npm start                # python3 -m http.server 8000 → http://localhost:8000
 ```sh
 npm test                 # engine, formats, lettering, SVG import, machine test (Node, no dependencies)
 node tests/run.js a.dst  # also decode real files
-npm run test:ui          # browser smoke test: guide, Easy/Expert, exports, phone, dark mode
+npm run test:ui          # browser smoke test: guide, Easy/Expert, canvas editing, exports, French, phone, dark mode
                          # (needs: pip install playwright && playwright install chromium)
 ```
 
@@ -164,9 +178,12 @@ js/tools.js           machine test file, operator sheet, fabric presets
 js/templates.js       New design templates and machine profiles
 js/projects.js        My designs library (browser storage)
 js/wizard.js          the New design guide
-js/render.js          canvas preview
+js/render.js          canvas preview (flat or realistic)
+js/colors.js          swatches, colour popover, palettes
+js/i18n.js            interface language (t() and page translation)
+js/i18n-fr.js         French text
 js/ui-common.js       shared UI helpers (downloads, toasts, form bindings)
-js/motif-editor.js    border-mode grid editor
+js/motif-editor.js    motif painting on the stage (border mode and bands)
 js/shape-editor.js    Shapes-mode canvas editor and panels
 js/app.js             state, undo/redo, settings, export, viewer
 tests/run.js          Node tests

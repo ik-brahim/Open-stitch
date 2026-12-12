@@ -75,7 +75,8 @@
       var d = 0.3 * (r - R) * (r - R) + 0.59 * (g - Gc) * (g - Gc) + 0.11 * (b - B) * (b - B);
       if (d < bd) { bd = d; best = e[0]; }
     });
-    return best;
+    var i18n = root.OpenStitch && root.OpenStitch.i18n;
+    return i18n ? i18n.t(best) : best;
   }
   function threads(list) {
     return list.map(function (hex) { return { name: threadName(hex), hex: hex, code: '' }; });
