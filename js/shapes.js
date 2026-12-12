@@ -267,6 +267,58 @@
     var g = (KINDS[el.kind] || {}).group;
     return g !== 'line' && g !== 'text' && g !== 'band' && el.stitch !== 'run';
   }
+  function isColumnSatin(el) {
+    var g = (KINDS[el.kind] || {}).group;
+    return (el.stitch === 'satin' || el.stitch === 'split') && g !== 'band' && !isAreaFill(el);
+  }
+  function lineBounds(g, inst, el) {
+    var pts = [];
+    if (g.spine) pts = g.spine;
+    if (g.centre) pts = pts.concat(g.centre);
+    if (g.letters) g.letters.forEach(function (st) { st.forEach(function (s) { pts = pts.concat(s); }); });
+    if (!pts.length) return { minX: 0, maxX: 0, minY: 0, maxY: 0 };
+    var b = G.bounds([pts.map(inst.f)]), w = (el.width || 2) + 2;
+    return { minX: b.minX - w, maxX: b.maxX + w, minY: b.minY - w, maxY: b.maxY + w };
+  }
+
+  // Remove stitches that lie well inside shapes sewn on top (1 mm overlap is
+  // kept so no fabric shows at the edge). The thread travels on under the
+  // cover when it can; otherwise the column is split.
+  function hideCovered(paths, cut, runLen) {
+    var OVER = 1;
+    function deep(p) {
+      return cut.some(function (rs) {
+        if (!G.inside(p, rs)) return false;
+        return rs.every(function (r) { return G.distToPolyline(p, r.concat([r[0]])) > OVER; });
+      });
+    }
+    function under(p) { return cut.some(function (rs) { return G.inside(p, rs); }); }
+    function hiddenLine(a, b) {
+      var n = Math.max(1, Math.ceil(G.dist(a, b) / 0.5));
+      for (var k = 1; k < n; k++) if (!under([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n])) return false;
+      return true;
+    }
+    var out = [];
+    paths.forEach(function (p) {
+      if (p.length < 2) { out.push(p); return; }
+      var flags = p.map(deep), runs = [], cur = null;
+      for (var i = 1; i < p.length; i++) {
+        if (flags[i - 1] && flags[i]) { cur = null; continue; }
+        if (!cur) { cur = [p[i - 1]]; runs.push(cur); }
+        cur.push(p[i]);
+      }
+      if (!runs.length) return;
+      var joined = runs[0];
+      for (var r = 1; r < runs.length; r++) {
+        var a = joined[joined.length - 1], b = runs[r][0];
+        if (hiddenLine(a, b)) joined = joined.concat(F.run([a, b], runLen).slice(1, -1), runs[r]);
+        else { out.push(joined); joined = runs[r]; }
+      }
+      out.push(joined);
+    });
+    return out.filter(function (p) { return p.length > 1; });
+  }
+
   function isAreaFill(el) {
     var g = (KINDS[el.kind] || {}).group;
     return el.stitch === 'tatami' || (el.stitch === 'satin' && g === 'area' && el.kind !== 'ring');
@@ -403,8 +455,9 @@
       var g = geoms[idx];
       insts[idx].forEach(function (inst, k) {
         var cut = [];
-        if (cutUnder && isAreaFill(el) && g.rings) {
-          var own = G.bounds(worldRings[idx][k]);
+        var column = isColumnSatin(el);
+        if (cutUnder && (isAreaFill(el) && g.rings || column)) {
+          var own = worldRings[idx][k] ? G.bounds(worldRings[idx][k]) : lineBounds(g, inst, el);
           for (var j = idx + 1; j < SH.elements.length; j++) {
             if (!coversArea(SH.elements[j])) continue;
             worldRings[j].forEach(function (rs) {
@@ -416,6 +469,8 @@
           }
         }
         var parts = stitchElement(el, S, g, pos ? inst.inv(pos) : null, cut);
+        // satin columns under shapes sewn later: leave out the hidden stitches
+        if (column && cut.length) parts.forEach(function (pt) { pt.paths = hideCovered(pt.paths, cut, S.runLength || 2.5); });
         parts.forEach(function (pt) {
           var paths = mapPaths(pt.paths, inst.f).filter(function (pp) { return pp.length > 1; });
           if (!paths.length) return;

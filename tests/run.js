@@ -429,6 +429,26 @@ test('interface text: French dictionary and fallbacks', function () {
   assert(OS.templates.threadName('#2e9e5b') === 'Green', 'back to English');
 });
 
+test('satin columns are left out under shapes sewn on top', function () {
+  var leaf = OS.shapes.makeElement('leaf', { stitch: 'satin', size: 40, width: 12, thread: 0 });
+  var cover = OS.shapes.makeElement('circle', { stitch: 'tatami', size: 30, width: 30, thread: 1, x: 20 });
+  var on = shapeProject([leaf, cover]), off = shapeProject([leaf, cover]);
+  off.shapes.cutUnder = false;
+  var a = OS.tools.stitchesPerBlock(OS.shapes.generate(on).cmds)[0], b = OS.tools.stitchesPerBlock(OS.shapes.generate(off).cmds)[0];
+  assert(a < b * 0.6, 'hidden satin removed: ' + a + ' vs ' + b);
+  assert(a > 10, 'the ends that show are still sewn');
+});
+
+test('fill travel avoids fabric that is already sewn', function () {
+  var ring = []; for (var i = 0; i < 64; i++) { var t = i / 64 * Math.PI * 2; ring.push([30 * Math.cos(t), 30 * Math.sin(t)]); }
+  var S = new OS.fills.Sewn([ring], []);
+  // sew a band across the middle, leaving the top free
+  for (var y = -6; y <= 20; y += 0.5) S.mark([[-29, y], [29, y]], 0.4);
+  var r = S.route([-25, 0], [25, 0]);
+  assert(r, 'route found');
+  assert(S.exposed(r) < S.exposed([[-25, 0], [25, 0]]) * 0.5, 'route exposure ' + S.exposed(r));
+});
+
 test('splitting a long border into hoopings', function () {
   var T = OS.templates, tp = T.get(T.list('border')[0].id);
   var st = T.build(OS.generator.defaults(), tp, Object.assign(T.params(tp), { length: 480 }));

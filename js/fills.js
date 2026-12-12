@@ -259,6 +259,9 @@
   function joinChains(chains, rings, from, cuts, preferEdge) {
     var left = chains.filter(function (c) { return c.length > 1; });
     var out = [], cur = null, pos = from;
+    // on the visible top layer, remember what is already sewn so travel can
+    // run through areas that later rows will cover
+    var sewn = preferEdge && left.length > 1 ? new Sewn(rings, cuts) : null;
     while (left.length) {
       var best = 0, rev = false, bd = Infinity;
       for (var i = 0; i < left.length; i++) {
@@ -270,9 +273,10 @@
       }
       var ch = left.splice(best, 1)[0];
       if (rev) ch = ch.slice().reverse();
-      var bridge = cur ? travel(cur[cur.length - 1], ch[0], rings, cuts, preferEdge) : null;
+      var bridge = cur ? travel(cur[cur.length - 1], ch[0], rings, cuts, preferEdge, sewn) : null;
       if (cur && bridge) cur = cur.concat(bridge, ch.slice(1));
       else { if (cur) out.push(cur); cur = ch.slice(); }
+      if (sewn) sewn.mark(ch, 0.35);
       pos = cur[cur.length - 1];
     }
     if (cur) out.push(cur);
@@ -283,13 +287,31 @@
   // cut-out areas (shapes sewn later on top), or null.
   // preferEdge: over an already-sewn top layer a straight travel line would
   // show, so walk along the edge instead when that is not much longer.
-  function travel(a, b, rings, cuts, preferEdge) {
+  function travel(a, b, rings, cuts, preferEdge, sewn) {
     cuts = cuts || [];
     var d = G.dist(a, b);
     if (d < 0.05) return [];
     var ok = function (p) { return insideArea(p, rings, cuts); };
     var straight = pathOk([a, b], ok);
     if (straight && (!preferEdge || d < 3)) return run([a, b], 2.5).slice(1, -1);
+    if (sewn) {
+      // choose between the straight line, the edges and a route through
+      // unsewn fabric: the least travel left showing on top wins
+      var cands = [];
+      if (straight) cands.push([a, b]);
+      edgeRoutes(a, b, rings, cuts, ok).forEach(function (c) { cands.push([a].concat(c, [b])); });
+      var gr = sewn.route(a, b);
+      if (gr && pathOk(gr, ok)) cands.push(gr);
+      var pick = null, ps = Infinity;
+      cands.forEach(function (c) {
+        var L = G.length(c);
+        if (L > 6 * d + 20) return;
+        var sc = L + 8 * sewn.exposed(c);
+        if (sc < ps) { ps = sc; pick = c; }
+      });
+      if (!pick) return null;
+      return run(pick, 2.5).slice(1, -1);
+    }
     // walk along the nearest edge (of the shape or of a cut-out), the shorter way round
     var best = null;
     var edges = rings.slice();
@@ -317,6 +339,133 @@
     if (!best || G.length(best) > 6 * d + 20) return null;
     return run([a].concat(best, [b]), 2.5).slice(1, -1);
   }
+
+  // Paths along the nearest edge from a to b, both ways round, that stay inside.
+  function edgeRoutes(a, b, rings, cuts, ok) {
+    var edges = rings.slice(), out = [];
+    cuts.forEach(function (c) { edges = edges.concat(c); });
+    edges.forEach(function (ring) {
+      var A = nearestOnRing(ring, a), B = nearestOnRing(ring, b);
+      if (A.d > 1 || B.d > 1) return;
+      var n = ring.length, fwd = [A.pt], bwd = [A.pt];
+      if (A.i !== B.i || A.u > B.u) {
+        for (var i = (A.i + 1) % n, guard = 0; guard <= n; i = (i + 1) % n, guard++) { fwd.push(ring[i]); if (i === B.i) break; }
+      }
+      if (A.i !== B.i || A.u < B.u) {
+        var stop = (B.i + 1) % n;
+        for (var j = A.i, g2 = 0; g2 <= n; j = (j - 1 + n) % n, g2++) { bwd.push(ring[j]); if (j === stop) break; }
+      }
+      fwd.push(B.pt); bwd.push(B.pt);
+      [fwd, bwd].forEach(function (c) { if (pathOk(c, ok)) out.push(c); });
+    });
+    return out;
+  }
+
+  // A coarse map (1 mm cells) of where the fill is already sewn, with a
+  // shortest-route search that avoids sewn cells.
+  function Sewn(rings, cuts) {
+    var b = G.bounds(rings), C = 1;
+    this.x0 = b.minX - C; this.y0 = b.minY - C;
+    this.w = Math.ceil((b.maxX - b.minX) / C) + 3; this.h = Math.ceil((b.maxY - b.minY) / C) + 3;
+    this.C = C;
+    this.sewn = new Uint8Array(this.w * this.h);
+    this.ok = null;
+    this.rings = rings; this.cuts = cuts || [];
+  }
+  Sewn.prototype.idx = function (p) {
+    var i = Math.floor((p[0] - this.x0) / this.C), j = Math.floor((p[1] - this.y0) / this.C);
+    if (i < 0 || j < 0 || i >= this.w || j >= this.h) return -1;
+    return j * this.w + i;
+  };
+  Sewn.prototype.mark = function (pts, step) {
+    for (var i = 1; i < pts.length; i++) {
+      var a = pts[i - 1], c = pts[i], n = Math.max(1, Math.ceil(G.dist(a, c) / (step || 0.4)));
+      for (var k = 0; k <= n; k++) {
+        var q = this.idx([a[0] + (c[0] - a[0]) * k / n, a[1] + (c[1] - a[1]) * k / n]);
+        if (q >= 0) this.sewn[q] = 1;
+      }
+    }
+  };
+  Sewn.prototype.exposed = function (pts) {
+    var e = 0;
+    for (var i = 1; i < pts.length; i++) {
+      var a = pts[i - 1], c = pts[i], n = Math.max(1, Math.ceil(G.dist(a, c) / 0.5));
+      for (var k = 1; k < n; k++) {
+        var q = this.idx([a[0] + (c[0] - a[0]) * k / n, a[1] + (c[1] - a[1]) * k / n]);
+        if (q >= 0 && this.sewn[q]) e += 0.5;
+      }
+    }
+    return e;
+  };
+  Sewn.prototype.okMap = function () {
+    if (this.ok) return this.ok;
+    var ok = new Uint8Array(this.w * this.h), self = this;
+    for (var j = 0; j < this.h; j++) for (var i = 0; i < this.w; i++) {
+      var p = [self.x0 + (i + 0.5) * self.C, self.y0 + (j + 0.5) * self.C];
+      if (insideArea(p, self.rings, self.cuts)) ok[j * this.w + i] = 1;
+    }
+    this.ok = ok;
+    return ok;
+  };
+  Sewn.prototype.route = function (a, b) {
+    var ok = this.okMap(), W = this.w, H = this.h, N = W * H;
+    var s = this.idx(a), t = this.idx(b);
+    if (s < 0 || t < 0) return null;
+    var dist = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1);
+    var heap = [[0, s, 0]]; dist[s] = 0;
+    var D = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]];
+    function push(item) {
+      heap.push(item); var i = heap.length - 1;
+      while (i > 0) { var p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; var tmp = heap[p]; heap[p] = heap[i]; heap[i] = tmp; i = p; }
+    }
+    function pop() {
+      var top = heap[0], last = heap.pop();
+      if (heap.length) {
+        heap[0] = last; var i = 0;
+        for (;;) {
+          var l = 2 * i + 1, r = l + 1, m = i;
+          if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+          if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+          if (m === i) break;
+          var tmp = heap[m]; heap[m] = heap[i]; heap[i] = tmp; i = m;
+        }
+      }
+      return top;
+    }
+    var tx = t % W, ty = (t / W) | 0;
+    while (heap.length) {
+      var it = pop(), u = it[1];
+      if (it[2] > dist[u] + 1e-9) continue;
+      if (u === t) break;
+      var ux = u % W, uy = (u / W) | 0;
+      for (var k = 0; k < 8; k++) {
+        var vx = ux + D[k][0], vy = uy + D[k][1];
+        if (vx < 0 || vy < 0 || vx >= W || vy >= H) continue;
+        var v = vy * W + vx;
+        if (!ok[v] && v !== t) continue;
+        var nd = dist[u] + D[k][2] * (this.sewn[v] ? 9 : 1);
+        if (nd < dist[v]) { dist[v] = nd; prev[v] = u; push([nd + 0.999 * Math.hypot(vx - tx, vy - ty), v, nd]); }
+      }
+    }
+    if (prev[t] < 0 && s !== t) return null;
+    var cells = [];
+    for (var c = t; c >= 0; c = prev[c]) { cells.push(c); if (c === s) break; }
+    cells.reverse();
+    var self = this;
+    var pts = [a].concat(cells.slice(1, -1).map(function (c) { return [self.x0 + (c % W + 0.5) * self.C, self.y0 + (((c / W) | 0) + 0.5) * self.C]; }), [b]);
+    // straighten where that does not add exposure or leave the shape
+    var okf = function (p) { return insideArea(p, self.rings, self.cuts); };
+    var out = [pts[0]], i = 0;
+    while (i < pts.length - 1) {
+      var j = pts.length - 1;
+      for (; j > i + 1; j--) {
+        var seg = [pts[i], pts[j]];
+        if (pathOk(seg, okf) && self.exposed(seg) <= self.exposed(pts.slice(i, j + 1)) + 1e-9) break;
+      }
+      out.push(pts[j]); i = j;
+    }
+    return out;
+  };
 
   // Closest point on a closed ring: segment index i (ring[i] -> ring[i+1]), position u along it.
   function nearestOnRing(ring, p) {
@@ -391,6 +540,6 @@
   root.OpenStitch = root.OpenStitch || {};
   root.OpenStitch.fills = {
     run: run, bean: bean, satinColumn: satinColumn, splitSatin: splitSatin,
-    scanFill: scanFill, tatami: tatami, satinFill: satinFill, joinChains: joinChains, travel: travel
+    scanFill: scanFill, tatami: tatami, satinFill: satinFill, joinChains: joinChains, travel: travel, Sewn: Sewn
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
