@@ -120,6 +120,19 @@
       '</span><span class="name">' + esc(name) + '</span>' +
       (deletable ? '<button class="ibtn del" aria-label="' + esc(t('Delete palette')) + '"><svg class="ic"><use href="#i-trash"/></svg></button>' : '') + '</div>';
   }
+  // palettes from a backup: add the ones not already saved
+  function mergeSaved(list) {
+    var cur = saved(), have = {};
+    cur.forEach(function (p) { have[JSON.stringify(p.colors)] = 1; });
+    (list || []).forEach(function (p) {
+      if (p && Array.isArray(p.colors) && p.colors.every(function (c) { return /^#[0-9a-f]{6}$/i.test(c); }) && !have[JSON.stringify(p.colors)]) {
+        cur.push({ name: String(p.name || '').slice(0, 60), colors: p.colors.slice(0, 24) });
+        have[JSON.stringify(p.colors)] = 1;
+      }
+    });
+    saveAll(cur);
+  }
+
   function savePalette(name, colors) {
     var list = saved();
     list.push({ name: name, colors: colors });
@@ -128,6 +141,7 @@
 
   OS.colors = {
     PRESETS: PRESETS, PALETTES: PALETTES, swatchRow: swatchRow, enhanceSelect: enhanceSelect,
-    popover: popover, closePop: closePop, init: init, renderPalettes: renderPalettes, savePalette: savePalette
+    popover: popover, closePop: closePop, init: init, renderPalettes: renderPalettes, savePalette: savePalette,
+    saved: saved, mergeSaved: mergeSaved
   };
 })();

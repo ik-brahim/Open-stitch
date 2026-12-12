@@ -583,6 +583,23 @@
     'Saved {file} — {n} hoopings.': '{file} enregistré — {n} encadrements.',
     'Registration marks': 'Repères',
 
+    /* ---- storage, backup, updates ---- */
+    'Saved in this browser only. Back them up to keep a copy elsewhere or move them to another device.': 'Enregistrés dans ce navigateur uniquement. Sauvegardez-les pour en garder une copie ailleurs ou les transférer sur un autre appareil.',
+    'Back up all designs': 'Sauvegarder tous les dessins',
+    'Restore a backup…': 'Restaurer une sauvegarde…',
+    'No designs yet.': 'Aucun dessin pour l’instant.',
+    '{n} designs · {used} used of {quota} available in this browser{p}': '{n} dessins · {used} utilisés sur {quota} disponibles dans ce navigateur{p}',
+    'kept even when space runs low': 'conservés même si l’espace manque',
+    'Backed up {n} designs to {file}.': '{n} dessins sauvegardés dans {file}.',
+    'That file is not an Open Stitch backup.': 'Ce fichier n’est pas une sauvegarde Open Stitch.',
+    'Restored {n} designs.': '{n} dessins restaurés.',
+    'Restored {n} designs; {m} did not fit in this browser’s storage.': '{n} dessins restaurés ; {m} n’ont pas tenu dans le stockage de ce navigateur.',
+    'Could not read that backup.': 'Impossible de lire cette sauvegarde.',
+    'This browser would not save the design: its storage is full or blocked. Back up your designs from My designs.': 'Ce navigateur n’a pas pu enregistrer le dessin : son stockage est plein ou bloqué. Sauvegardez vos dessins depuis Mes dessins.',
+    'A new version of Open Stitch is ready.': 'Une nouvelle version d’Open Stitch est prête.',
+    'Reload': 'Recharger',
+    'Later': 'Plus tard',
+
     /* ---- machine test sheet ---- */
     'OPEN STITCH MACHINE TEST': 'TEST MACHINE OPEN STITCH',
     'OPEN STITCH TEST': 'TEST OPEN STITCH',

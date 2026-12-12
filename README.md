@@ -2,6 +2,9 @@
 
 A free, in-browser **embroidery design app** with a professional editor. It makes machine files in **DST** (Tajima), **PES** (Brother / Baby Lock), **EXP** (Bernina / Melco) and **JEF** (Janome). Everything runs locally: no server, no account. It can be installed as an app and works offline.
 
+
+> **Run it on your own server:** see [DEPLOY.md](DEPLOY.md). One `docker compose up` serves the app behind a Cloudflare Tunnel, with production caching, security headers and offline support.
+
 ## Easy and Expert
 
 Switch at any time with the **Easy / Expert** control in the top bar.

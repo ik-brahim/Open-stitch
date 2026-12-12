@@ -13,7 +13,7 @@ jobs:
         with:
           node-version: 22
       - name: Syntax check
-        run: for f in js/*.js sw.js tests/*.js; do node --check "$f"; done
+        run: for f in js/*.js sw.js tests/*.js scripts/*.mjs; do node --check "$f"; done
       - name: Engine and format tests
         run: node tests/run.js
       - uses: actions/setup-python@v5
@@ -25,8 +25,42 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Browser smoke test
         run: python tests/ui_smoke.py --shots shots
+      - name: Production build
+        run: node scripts/build.mjs
+      - name: Smoke test on the production build (with its security headers)
+        run: |
+          node scripts/serve.mjs dist 8080 &
+          sleep 1
+          python tests/ui_smoke.py --url http://127.0.0.1:8080/
+      - name: Production checks (offline, updates, storage, headers)
+        run: python tests/prod_check.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: screenshots
           path: shots
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the compose file
+        run: TUNNEL_TOKEN=placeholder docker compose config -q
+      - name: Build the image
+        run: docker build --build-arg GIT_SHA=${GITHUB_SHA::7} -t open-stitch:ci .
+      - name: nginx configuration test
+        run: docker run --rm open-stitch:ci nginx -t
+      - name: Run it read-only, as in compose.yaml, and check it
+        run: |
+          docker run -d --name web --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true -p 127.0.0.1:8080:8080 open-stitch:ci
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8080/healthz && break; sleep 1; done
+          curl -fsI http://127.0.0.1:8080/ | tee headers.txt
+          grep -qi "content-security-policy: default-src 'self'" headers.txt
+          grep -qi "cache-control: no-cache" headers.txt
+          curl -fs http://127.0.0.1:8080/version.json
+          BUILD=$(curl -fs http://127.0.0.1:8080/version.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["build"])')
+          curl -fsI "http://127.0.0.1:8080/js/app.js?v=$BUILD" | grep -qi "max-age=31536000, immutable"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/.env)" = 404
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/package.json)" = 404
+          curl -fs -H 'Accept-Encoding: gzip' -o /dev/null -w '%{size_download}\n' "http://127.0.0.1:8080/js/app.js?v=$BUILD"
+          docker logs web

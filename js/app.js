@@ -161,48 +161,82 @@
     saveTimer = setTimeout(function () {
       var ok = OS.projects.save(currentId, state);
       $('savedState').textContent = t(ok ? 'Saved' : 'Not saved (storage blocked)');
+      if (ok && !ui.persistAsked) { ui.persistAsked = true; OS.store.persist(); }
+      if (!ok && !ui.saveWarned) {
+        ui.saveWarned = true;
+        toast(t('This browser would not save the design: its storage is full or blocked. Back up your designs from My designs.'));
+      }
+      if (ok) ui.saveWarned = false;
     }, 250);
   }
 
   /* ---------- version history ---------- */
 
-  function versionsKey(id) { return 'openstitch.v.' + id; }
-  function versions(id) { try { return JSON.parse(localStorage.getItem(versionsKey(id || currentId)) || '[]'); } catch (e) { return []; } }
-  function addVersion(name, snapshot, exported) {
-    var list = versions(), snap = snapshot || JSON.parse(JSON.stringify(state));
-    // exporting the same design in several formats keeps one version
-    if (exported && list[0] && list[0].exported && JSON.stringify(list[0].state) === JSON.stringify(snap)) {
-      if (list[0].files.indexOf(exported) < 0) list[0].files.push(exported);
-      list[0].name = t('Exported {file}', { file: list[0].files.join(', ') });
-      list[0].time = Date.now();
-    } else {
-      list.unshift({ name: name, time: Date.now(), state: snap, exported: !!exported, files: exported ? [exported] : [] });
-    }
-    try { localStorage.setItem(versionsKey(currentId), JSON.stringify(list.slice(0, 30))); } catch (e) { toast(t('Could not save the version: browser storage is full or blocked.')); }
+  // Versions live in IndexedDB (OS.store): they can grow far beyond what
+  // localStorage holds. Writes are queued so quick exports don't race.
+  var MAX_VERSIONS = 30, vQueue = Promise.resolve();
+  function versionsKey(id) { return 'v:' + id; }
+  function versions(id) {
+    return OS.store.get(versionsKey(id || currentId)).then(function (l) { return Array.isArray(l) ? l : []; }).catch(function () { return []; });
   }
-  function openHistory() {
-    var list = versions();
-    $('versionList').innerHTML = list.length ? list.map(function (v, i) {
-      return '<div class="version"><b>' + esc(v.name) + '</b><small>' + new Date(v.time).toLocaleString() + '</small>' +
-        '<button class="btn small" data-v="' + i + '">' + esc(t('Restore')) + '</button></div>';
-    }).join('') : '<p class="hint">' + esc(t('No saved versions yet.')) + '</p>';
-    $('versionList').querySelectorAll('[data-v]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        var v = versions()[+b.dataset.v];
-        if (!v) return;
-        addVersion(t('Before restoring “{name}”', { name: v.name }));
-        state = sanitize(v.state);
-        hist.past = []; hist.future = []; hist.last = null;
-        refreshAll();
-        $('historyDlg').close();
-        toast(t('Restored “{name}”.', { name: v.name }));
+  function addVersion(name, snapshot, exported) {
+    var id = currentId, snap = snapshot || JSON.parse(JSON.stringify(state));
+    vQueue = vQueue.then(function () {
+      return versions(id).then(function (list) {
+        // exporting the same design in several formats keeps one version
+        if (exported && list[0] && list[0].exported && JSON.stringify(list[0].state) === JSON.stringify(snap)) {
+          if (list[0].files.indexOf(exported) < 0) list[0].files.push(exported);
+          list[0].name = t('Exported {file}', { file: list[0].files.join(', ') });
+          list[0].time = Date.now();
+        } else {
+          list.unshift({ name: name, time: Date.now(), state: snap, exported: !!exported, files: exported ? [exported] : [] });
+        }
+        return OS.store.set(versionsKey(id), list.slice(0, MAX_VERSIONS));
+      });
+    }).catch(function () { toast(t('Could not save the version: browser storage is full or blocked.')); });
+    return vQueue;
+  }
+  // v5 kept versions in localStorage: move them over once
+  function migrateVersions() {
+    var moved = [];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('openstitch.v.') === 0) moved.push(k);
+      }
+    } catch (e) { return; }
+    moved.forEach(function (k) {
+      var list;
+      try { list = JSON.parse(localStorage.getItem(k) || '[]'); } catch (e) { list = []; }
+      OS.store.set(versionsKey(k.slice('openstitch.v.'.length)), list).then(function () {
+        try { localStorage.removeItem(k); } catch (e) { /* ignore */ }
       });
     });
-    $('versionName').value = '';
-    if (!$('historyDlg').open) $('historyDlg').showModal();
+  }
+  function openHistory() {
+    return vQueue.then(function () { return versions(); }).then(function (list) {
+      $('versionList').innerHTML = list.length ? list.map(function (v, i) {
+        return '<div class="version"><b>' + esc(v.name) + '</b><small>' + new Date(v.time).toLocaleString() + '</small>' +
+          '<button class="btn small" data-v="' + i + '">' + esc(t('Restore')) + '</button></div>';
+      }).join('') : '<p class="hint">' + esc(t('No saved versions yet.')) + '</p>';
+      $('versionList').querySelectorAll('[data-v]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var v = list[+b.dataset.v];
+          if (!v) return;
+          addVersion(t('Before restoring “{name}”', { name: v.name }));
+          state = sanitize(v.state);
+          hist.past = []; hist.future = []; hist.last = null;
+          refreshAll();
+          $('historyDlg').close();
+          toast(t('Restored “{name}”.', { name: v.name }));
+        });
+      });
+      if (!$('historyDlg').open) { $('versionName').value = ''; $('historyDlg').showModal(); }
+    });
   }
   $('saveVersion').addEventListener('click', function () {
     addVersion($('versionName').value.trim() || t('Version of {date}', { date: new Date().toLocaleString() }));
+    $('versionName').value = '';
     openHistory();
   });
 
@@ -1038,8 +1072,9 @@
         '<div class="acts"><button class="ibtn" data-pa="open" title="Open" aria-label="Open"><svg class="ic"><use href="#i-folder"/></svg></button>' +
         '<button class="ibtn" data-pa="dup" title="Duplicate" aria-label="Duplicate"><svg class="ic"><use href="#i-copy"/></svg></button>' +
         '<button class="ibtn" data-pa="del" title="Delete" aria-label="Delete"><svg class="ic"><use href="#i-trash"/></svg></button></div></div>';
-    }).join('') || '<p class="hint">No designs yet.</p>';
-    $('projectsDlg').showModal();
+    }).join('') || '<p class="hint">' + t('No designs yet.') + '</p>';
+    if (!$('projectsDlg').open) $('projectsDlg').showModal();
+    showStorage();
     $('projectGrid').querySelectorAll('.project-card').forEach(function (card, i) {
       var id = card.dataset.id;
       // draw thumbnails one by one so the dialog opens at once
@@ -1059,11 +1094,62 @@
         else if (a === 'del') {
           if (id === currentId) { toast('Open another design before deleting this one.'); return; }
           if (!UI.confirmInline(t('Delete this design?'))) return;
-          OS.projects.remove(id); openProjects();
+          OS.projects.remove(id); OS.store.del(versionsKey(id)); openProjects();
         }
       });
     });
   }
+
+  function mb(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' kB'; }
+  function showStorage() {
+    OS.store.usage().then(function (u) {
+      var n = OS.projects.list().length;
+      $('storageInfo').textContent = u ? t('{n} designs · {used} used of {quota} available in this browser{p}', {
+        n: n, used: mb(u.used), quota: mb(u.quota), p: u.persisted ? ' · ' + t('kept even when space runs low') : '' }) : '';
+    });
+  }
+
+  /* ---------- backup of every design ---------- */
+
+  $('backupAll').addEventListener('click', function () {
+    var list = OS.projects.list();
+    Promise.all(list.map(function (p) { return versions(p.id); })).then(function (vs) {
+      var data = {
+        app: 'open-stitch', kind: 'backup', format: 1, exportedAt: new Date().toISOString(),
+        build: document.documentElement.dataset.build || 'dev',
+        designs: list.map(function (p, i) { return { name: p.name, updated: p.updated, state: OS.projects.load(p.id), versions: vs[i] }; })
+          .filter(function (d) { return d.state; }),
+        palettes: OS.colors.saved ? OS.colors.saved() : [],
+        prefs: prefs
+      };
+      var name = 'open-stitch-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+      UI.download(new Blob([JSON.stringify(data)], { type: 'application/json' }), name);
+      toast(t('Backed up {n} designs to {file}.', { n: data.designs.length, file: name }));
+    });
+  });
+  $('backupFile').addEventListener('change', function (e) {
+    var f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    f.text().then(function (txt) {
+      var data = JSON.parse(txt);
+      if (!data || data.app !== 'open-stitch' || data.kind !== 'backup' || !Array.isArray(data.designs)) throw new Error(t('That file is not an Open Stitch backup.'));
+      var added = 0, failed = 0, jobs = [];
+      data.designs.forEach(function (d) {
+        if (!d || !d.state) return;
+        var id = OS.projects.add(sanitize(d.state));
+        if (!id) { failed++; return; }
+        added++;
+        if (Array.isArray(d.versions) && d.versions.length) jobs.push(OS.store.set(versionsKey(id), d.versions.slice(0, MAX_VERSIONS)));
+      });
+      if (Array.isArray(data.palettes) && OS.colors.mergeSaved) OS.colors.mergeSaved(data.palettes);
+      return Promise.all(jobs).then(function () {
+        openProjects();
+        renderPalettes();
+        toast(failed ? t('Restored {n} designs; {m} did not fit in this browser’s storage.', { n: added, m: failed }) : t('Restored {n} designs.', { n: added }));
+      });
+    }).catch(function (err) { toast(err && err.message && /backup/.test(err.message) ? err.message : t('Could not read that backup.')); });
+  });
 
   /* ---------- painting motifs on the stage ---------- */
 
@@ -1224,7 +1310,32 @@
   try {
     var framed = window.top !== window.self;
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !framed) {
-      navigator.serviceWorker.register('sw.js').catch(function () { /* offline support is optional */ });
+      // a new release installs in the background; offer to switch to it
+      // reload only when the person asked for the new version (the very first
+      // install also changes the controller, and must not reload the page)
+      var wantReload = false, reloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (!wantReload || reloading) return;
+        reloading = true;
+        save();
+        setTimeout(function () { location.reload(); }, 300);
+      });
+      navigator.serviceWorker.register('sw.js').then(function (reg) {
+        function offer(w) {
+          if (!w || !navigator.serviceWorker.controller) return;
+          $('updateBar').hidden = false;
+          $('updateNow').onclick = function () { wantReload = true; $('updateNow').disabled = true; w.postMessage({ type: 'activate' }); };
+          $('updateLater').onclick = function () { $('updateBar').hidden = true; };
+        }
+        if (reg.waiting) offer(reg.waiting);
+        reg.addEventListener('updatefound', function () {
+          var w = reg.installing;
+          if (!w) return;
+          w.addEventListener('statechange', function () { if (w.state === 'installed') offer(w); });
+        });
+        // check for a new release every hour while the app stays open
+        setInterval(function () { reg.update().catch(function () { /* offline */ }); }, 3600 * 1000);
+      }).catch(function () { /* offline support is optional */ });
     }
   } catch (e) { /* framed in a sandbox: no service worker */ }
 
@@ -1260,6 +1371,8 @@
   OS.i18n.set(prefs.lang);
   applyPrefs();
   OS.colors.init();
+  migrateVersions();
+  $('buildInfo').textContent = 'Open Stitch ' + (document.documentElement.dataset.build || 'dev');
   OS.motifEditor.init(api);
   OS.shapeEditor.init(api);
   OS.wizard.init(api);
