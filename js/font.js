@@ -142,27 +142,109 @@
     return pts;
   }
 
+  /* ---------- styles ---------- */
+
+  var SLANT = Math.tan(12 * Math.PI / 180);
+  var SERIF = 0.9;
+  var cache = {};
+
+  // A glyph in a style: strokes in glyph units, plus its advance width.
+  function styled(ch, style) {
+    var key = style + '|' + ch;
+    if (cache[key]) return cache[key];
+    var g = glyph(ch);
+    var strokes = g.s.map(parseStroke);
+    var w = g.w;
+    if (style === 'serif' && strokes.length) {
+      var lower = ch !== ch.toUpperCase();
+      var serifs = [], seen = {};
+      strokes.forEach(function (st) {
+        [[st[0], st[1]], [st[st.length - 1], st[st.length - 2]]].forEach(function (e) {
+          var p = e[0], q = e[1];
+          if (!q || Math.abs(p[1] - q[1]) <= Math.abs(p[0] - q[0])) return;   // only ends of upright strokes
+          var at = Math.abs(p[1]) < 0.3 || Math.abs(p[1] - 10) < 0.3 || Math.abs(p[1] - 13) < 0.3 || (lower && Math.abs(p[1] - 4.5) < 0.3);
+          if (!at) return;
+          var k = p[0].toFixed(1) + ',' + p[1].toFixed(1);
+          if (seen[k]) return;
+          seen[k] = 1;
+          serifs.push([[p[0] - SERIF, p[1]], [p[0] + SERIF, p[1]]]);
+        });
+      });
+      if (serifs.length) {
+        strokes = strokes.concat(serifs);
+        var minX = Infinity, maxX = -Infinity;
+        strokes.forEach(function (st) { st.forEach(function (p) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); }); });
+        var off = minX < 0 ? -minX : 0;
+        if (off) strokes = strokes.map(function (st) { return st.map(function (p) { return [p[0] + off, p[1]]; }); });
+        w = Math.max(w, maxX) + off;
+      }
+    }
+    if (style === 'italic') {
+      strokes = strokes.map(function (st) { return st.map(function (p) { return [p[0] + (10 - p[1]) * SLANT, p[1]]; }); });
+    }
+    cache[key] = { w: w, strokes: strokes, prof: profile(strokes) };
+    return cache[key];
+  }
+
+  /* ---------- kerning ---------- */
+
+  // Leftmost and rightmost ink in 1-unit bands from the top of the capitals
+  // (y = -4, accents) down to the descenders (y = 14).
+  var B0 = -4, NB = 18;
+  function profile(strokes) {
+    var L = new Array(NB).fill(Infinity), R = new Array(NB).fill(-Infinity);
+    strokes.forEach(function (st) {
+      for (var i = 0; i < st.length; i++) {
+        var a = st[i], b = st[i + 1] || a, n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.4));
+        for (var k = 0; k <= n; k++) {
+          var x = a[0] + (b[0] - a[0]) * k / n, y = a[1] + (b[1] - a[1]) * k / n;
+          var bi = Math.floor(y - B0);
+          if (bi < 0 || bi >= NB) continue;
+          if (x < L[bi]) L[bi] = x;
+          if (x > R[bi]) R[bi] = x;
+        }
+      }
+    });
+    return { L: L, R: R };
+  }
+
+  // How much closer the right glyph may sit (glyph units): the narrowest
+  // white space between the two, over neighbouring bands, minus a margin.
+  function kern(a, b) {
+    if (!a || !b || !a.strokes.length || !b.strokes.length) return 0;
+    var free = Infinity, common = false;
+    for (var i = 0; i < NB; i++) {
+      if (a.prof.R[i] === -Infinity) continue;
+      for (var j = Math.max(0, i - 1); j <= Math.min(NB - 1, i + 1); j++) {
+        if (b.prof.L[j] === Infinity) continue;
+        common = true;
+        free = Math.min(free, (a.w - a.prof.R[i]) + b.prof.L[j]);
+      }
+    }
+    if (!common) return 1;
+    return Math.max(0, Math.min(2.2, free - 0.6));
+  }
+
   /**
    * Lay out text. Returns { letters: [{ ch, strokes: [[ [x,y], ... ], ...] }], width, height }
    * in mm with the text centred horizontally on x = 0 and the baseline at y = 0.
-   *   size     capital height in mm
-   *   spacing  extra space between letters in mm
-   *   weight   stroke thickness in mm (adds to letter spacing)
-   *   arc      radius in mm to set the text on a circle (positive: arched up,
-   *            negative: curved down), 0 for a straight line
+   * Options: size, weight, spacing, arc, style ('block' | 'serif' | 'italic'), kerning (default on).
    */
   function layout(text, o) {
     o = o || {};
     var k = (o.size || 10) / 10;
+    var style = STYLES[o.style] ? o.style : 'block';
     var gap = 0.24 * (o.size || 10) + (o.weight || 1) + (+o.spacing || 0);
-    var x = 0, letters = [];
+    var x = 0, letters = [], prev = null;
     String(text || '').split('').forEach(function (ch) {
-      var g = glyph(ch);
-      var strokes = g.s.map(function (s) {
-        return parseStroke(s).map(function (p) { return [x + p[0] * k, (p[1] - 10) * k]; });
+      var g = styled(ch, style);
+      if (prev && o.kerning !== false && ch !== ' ' && prev.ch !== ' ') x -= kern(prev.g, g) * k;
+      var strokes = g.strokes.map(function (st) {
+        return st.map(function (p) { return [x + p[0] * k, (p[1] - 10) * k]; });
       });
       letters.push({ ch: ch, strokes: strokes });
       x += g.w * k + gap;
+      prev = { ch: ch, g: g };
     });
     var total = Math.max(0, x - gap);
     var R = +o.arc || 0;
@@ -180,8 +262,10 @@
     return { letters: letters, width: total, height: 13 * k };
   }
 
+  var STYLES = { block: 'Block', serif: 'Serif', italic: 'Italic' };
+
   function supported(ch) { return !!(GLYPHS[ch] || COMPOSED[ch]); }
 
   root.OpenStitch = root.OpenStitch || {};
-  root.OpenStitch.font = { layout: layout, supported: supported, GLYPHS: GLYPHS };
+  root.OpenStitch.font = { layout: layout, supported: supported, GLYPHS: GLYPHS, STYLES: STYLES, _kern: function (a, b, style) { return kern(styled(a, style || 'block'), styled(b, style || 'block')); } };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

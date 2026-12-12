@@ -660,7 +660,10 @@
       }[el.kind];
       var hasRings = g === 'area' || g === 'spine';
       var filled = el.stitch === 'tatami' || (el.stitch === 'satin' && g === 'area' && el.kind !== 'ring');
-      if (g === 'text') L.push({ key: 'text', label: 'Text', type: 'text', group: 'shape' });
+      if (g === 'text') {
+        L.push({ key: 'text', label: 'Text', type: 'text', group: 'shape' });
+        L.push({ key: 'fontStyle', label: 'Lettering style', type: 'select', group: 'shape', options: [['block', 'Block'], ['serif', 'Serif'], ['italic', 'Italic']] });
+      }
       L.push({ key: 'thread', label: 'Colour', type: 'swatch', group: 'shape' });
       L.push({ key: 'stitch', label: 'Stitch', type: 'select', grow: true, rerender: true, group: 'shape', options: K.stitches.map(function (s) { return [s, STITCH_LABELS[s]]; }) });
       if (el.kind !== 'curve') L.push({ key: 'size', label: sizeLabel, type: 'range', min: g === 'text' ? 3 : 2, max: g === 'text' ? 80 : 300, step: 0.5, group: 'shape' });
@@ -669,6 +672,7 @@
       if (g === 'text') {
         L.push({ key: 'arc', label: 'Arc radius (mm, 0 = straight)', type: 'range', min: -300, max: 300, step: 1, group: 'shape' });
         L.push({ key: 'spacing', label: 'Letter spacing (mm)', type: 'range', min: -3, max: 15, step: 0.1, group: 'shape', expert: true });
+        L.push({ key: 'kerning', label: 'Kerning (fit letter pairs like AV, To)', type: 'check', group: 'shape', expert: true });
       }
       if (g === 'spine') L.push({ key: 'bend', label: 'Bend', type: 'range', min: -1, max: 1, step: 0.05, group: 'shape', expert: true });
       if (el.kind === 'star') L.push({ key: 'points', label: 'Points', type: 'range', min: 3, max: 16, step: 1, group: 'shape' });

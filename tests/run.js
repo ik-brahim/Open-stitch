@@ -449,6 +449,25 @@ test('fill travel avoids fabric that is already sewn', function () {
   assert(S.exposed(r) < S.exposed([[-25, 0], [25, 0]]) * 0.5, 'route exposure ' + S.exposed(r));
 });
 
+test('lettering: kerning pulls AV and To together, styles differ', function () {
+  var F = OS.font;
+  assert(F._kern('A', 'V') > 1 && F._kern('T', 'o') > 1, 'AV and To are kerned');
+  assert(F._kern('H', 'H') < 0.1 && F._kern('o', 'o') < 0.6, 'straight and round pairs keep their spacing');
+  var on = F.layout('AVATAR', { size: 10 }).width, off = F.layout('AVATAR', { size: 10, kerning: false }).width;
+  assert(on < off - 4, 'kerned ' + on.toFixed(1) + ' vs ' + off.toFixed(1));
+  var serif = F.layout('HI', { size: 10, style: 'serif' }), block = F.layout('HI', { size: 10 });
+  var n = function (L) { return L.letters.reduce(function (a, l) { return a + l.strokes.length; }, 0); };
+  assert(n(serif) === n(block) + 6, 'serifs on the ends of H and I: ' + n(serif));
+  var it = F.layout('I', { size: 10, style: 'italic' }).letters[0].strokes[0];
+  var top = it.reduce(function (a, p) { return p[1] < a[1] ? p : a; }), bot = it.reduce(function (a, p) { return p[1] > a[1] ? p : a; });
+  assert(top[0] - bot[0] > 1.5, 'italic leans right');
+  // every style sews
+  ['block', 'serif', 'italic'].forEach(function (st) {
+    var r = OS.shapes.generate(shapeProject([OS.shapes.makeElement('text', { text: 'Ab', size: 12, fontStyle: st })]));
+    assert(OS.dst.stats(r.cmds).stitches > 100, st);
+  });
+});
+
 test('splitting a long border into hoopings', function () {
   var T = OS.templates, tp = T.get(T.list('border')[0].id);
   var st = T.build(OS.generator.defaults(), tp, Object.assign(T.params(tp), { length: 480 }));

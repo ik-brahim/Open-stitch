@@ -154,9 +154,9 @@
     text: {
       label: 'Text', group: 'text',
       stitches: ['satin', 'bean', 'run'],
-      defaults: { size: 12, width: 1.4, stitch: 'satin', text: 'Open Stitch', spacing: 0, arc: 0 },
+      defaults: { size: 12, width: 1.4, stitch: 'satin', text: 'Open Stitch', spacing: 0, arc: 0, fontStyle: 'block', kerning: true },
       geom: function (el) {
-        var L = root.OpenStitch.font.layout(el.text, { size: el.size, weight: el.width, spacing: el.spacing, arc: el.arc });
+        var L = root.OpenStitch.font.layout(el.text, { size: el.size, weight: el.width, spacing: el.spacing, arc: el.arc, style: el.fontStyle, kerning: el.kerning !== false });
         return { letters: L.letters.map(function (l) { return l.strokes; }) };
       }
     },

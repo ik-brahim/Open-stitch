@@ -557,6 +557,13 @@
     'Triple line (thin)': 'Ligne triple (fine)',
     'Centre colour': 'Couleur du cœur',
 
+    /* ---- lettering ---- */
+    'Lettering style': 'Style de lettres',
+    'Block': 'Bâton',
+    'Serif': 'Empattements',
+    'Italic': 'Italique',
+    'Kerning (fit letter pairs like AV, To)': 'Crénage (rapproche les paires comme AV, To)',
+
     /* ---- several hoopings ---- */
     'Too big for the {w} × {h} mm frame. Make it smaller, pick another frame in the Machine tab, or export it in several hoopings.': 'Trop grand pour le cadre {w} × {h} mm. Réduisez-le, choisissez un autre cadre dans l’onglet Machine, ou exportez-le en plusieurs encadrements.',
     'It is {w} × {h} mm: too big for your {fw} × {fh} mm frame. Go back and make it smaller, or export it in several hoopings from the editor.': 'Il mesure {w} × {h} mm : trop grand pour votre cadre de {fw} × {fh} mm. Revenez en arrière pour le réduire, ou exportez-le en plusieurs encadrements depuis l’éditeur.',

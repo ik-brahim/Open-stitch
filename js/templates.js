@@ -154,15 +154,16 @@
 
   TEMPLATES.push({
     id: 'text-name', type: 'text', name: 'Name',
-    params: { text: 'Brahim', height: 25, colour: C.navy, style: 'satin' },
+    params: { text: 'Brahim', height: 25, colour: C.navy, style: 'satin', font: 'block' },
     fields: [
       { key: 'text', label: 'Text', type: 'text' },
       { key: 'height', label: 'Letter height (mm)', type: 'range', min: 6, max: 80, step: 1 },
+      { key: 'font', label: 'Lettering style', type: 'select', options: [['block', 'Block'], ['serif', 'Serif'], ['italic', 'Italic']] },
       { key: 'colour', label: 'Colour', type: 'color' },
       { key: 'style', label: 'Stitch', type: 'select', options: [['satin', 'Satin (bold)'], ['bean', 'Triple line (thin)']] }
     ],
     build: function (state, p) {
-      return shapesDoc(state, [mk('text', { text: p.text, size: p.height, width: Math.max(1, +(p.height * 0.11).toFixed(1)), stitch: p.style, thread: 0 })], [p.colour]);
+      return shapesDoc(state, [mk('text', { text: p.text, size: p.height, width: Math.max(1, +(p.height * 0.11).toFixed(1)), stitch: p.style, thread: 0, fontStyle: p.font || 'block' })], [p.colour]);
     }
   });
   TEMPLATES.push({

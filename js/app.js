@@ -123,7 +123,10 @@
         m.outlineThread = fix(m.outlineThread);
         if (m.kind === 'curve' && !(Array.isArray(m.ctrl) && m.ctrl.length >= 2)) m.ctrl = base.ctrl;
         if ((m.kind === 'poly' || m.kind === 'path') && !Array.isArray(m.pts)) m.pts = base.pts;
-        if (m.kind === 'text') m.text = String(m.text == null ? '' : m.text).slice(0, 200);
+        if (m.kind === 'text') {
+          m.text = String(m.text == null ? '' : m.text).slice(0, 200);
+          if (!OS.font.STYLES[m.fontStyle]) m.fontStyle = 'block';
+        }
         if (m.kind === 'band') {
           if (!(m.motif && m.motif.w > 0 && m.motif.h > 0 && Array.isArray(m.motif.cells) && m.motif.cells.length === m.motif.w * m.motif.h)) m.motif = OS.motifs.build('star');
           m.motif.cells = m.motif.cells.map(function (v) { return v >= 0 && v < n ? v : -1; });
