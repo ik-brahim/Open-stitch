@@ -67,7 +67,8 @@
 
   /**
    * Encode commands to a DST file.
-   * Options: label (string, max 16 chars), center (bool, default true: design centred on origin).
+   * Options: label (string, max 16 chars), center (bool, default true: design
+   * placed on the origin), origin ('center' or 'top-center'), trimJumps.
    * Returns a Uint8Array.
    */
   function encode(cmds, opts) {
@@ -77,9 +78,10 @@
 
     // offset so the design centre sits on the machine origin
     var ox = 0, oy = 0;
+    // machine origin: the design centre (default) or the top-centre point
     if (opts.center !== false) {
       var b = bounds(cmds);
-      if (b) { ox = (b.minX + b.maxX) / 2; oy = (b.minY + b.maxY) / 2; }
+      if (b) { ox = (b.minX + b.maxX) / 2; oy = opts.origin === 'top-center' ? b.minY : (b.minY + b.maxY) / 2; }
     }
 
     var cx = 0, cy = 0; // current position, 0.1 mm, DST orientation
@@ -109,10 +111,14 @@
         if (c.t === 'stitch' && tx === cx && ty === cy) continue; // zero-length stitch: skip
         moveTo(tx, ty, c.t === 'jump' ? 0x80 : 0x00);
       } else if (c.t === 'trim') {
-        // Tajima convention: a run of jumps is read as a trim. Net movement zero.
-        recs.push(encodeRecord(2, 2, 0x80));
-        recs.push(encodeRecord(-4, -4, 0x80));
-        recs.push(encodeRecord(2, 2, 0x80));
+        // Tajima convention: a run of jumps is read as a trim (most machines
+        // trim after 2-3 jumps; set opts.trimJumps to match yours). Net movement zero.
+        var tj = Math.max(1, Math.min(8, opts.trimJumps == null ? 3 : opts.trimJumps | 0));
+        for (var q = 0; q < tj; q++) {
+          // +2, -2, +2, -2 ... and a zero move last when the count is odd
+          var step = (tj % 2 === 1 && q === tj - 1) ? 0 : (q % 2 === 0 ? 2 : -2);
+          recs.push(encodeRecord(step, step, 0x80));
+        }
       } else if (c.t === 'color') {
         recs.push(encodeRecord(0, 0, 0xC0));
         colorChanges++;

@@ -120,6 +120,46 @@
         return lineGeom(pts, el, true);
       }
     },
+    poly: {
+      label: 'Imported shape', group: 'area', hidden: true,
+      stitches: ['tatami', 'satin', 'run'],
+      defaults: { size: 40, width: 40, stitch: 'tatami', pts: [[[-20, -20], [20, -20], [20, 20], [-20, 20]]], baseW: 40, baseH: 40 },
+      geom: function (el) {
+        var sx = el.size / (el.baseW || 1), sy = el.width / (el.baseH || 1);
+        return { rings: (el.pts || []).map(function (r) { return r.map(function (p) { return [p[0] * sx, p[1] * sy]; }); }) };
+      }
+    },
+    path: {
+      label: 'Imported line', group: 'line', hidden: true,
+      stitches: ['bean', 'satin', 'run'],
+      defaults: { size: 40, width: 1.2, stitch: 'bean', pts: [[-20, 0], [20, 0]], baseW: 40, taper: false },
+      geom: function (el) {
+        var k = el.size / (el.baseW || 1);
+        return lineGeom((el.pts || []).map(function (p) { return [p[0] * k, p[1] * k]; }), el, false);
+      }
+    },
+    band: {
+      label: 'Cross-stitch band', group: 'band',
+      stitches: ['cross'],
+      defaults: {
+        size: 0, width: 0, stitch: 'cross', motifId: 'star', cell: 2, repeats: 5, gap: 2, split: true, mirrorAlternate: false,
+        cycle: { enabled: false, thread: 0, seq: [] }, frameType: 'none', frameThread: 0
+      },
+      geom: function (el) {
+        var B = bandData(el);
+        var w = B.bounds.maxX - B.bounds.minX, h = B.bounds.maxY - B.bounds.minY;
+        return { band: B, rings: [[[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]] };
+      }
+    },
+    text: {
+      label: 'Text', group: 'text',
+      stitches: ['satin', 'bean', 'run'],
+      defaults: { size: 12, width: 1.4, stitch: 'satin', text: 'Open Stitch', spacing: 0, arc: 0, fontStyle: 'block', kerning: true },
+      geom: function (el) {
+        var L = root.OpenStitch.font.layout(el.text, { size: el.size, weight: el.width, spacing: el.spacing, arc: el.arc, style: el.fontStyle, kerning: el.kerning !== false });
+        return { letters: L.letters.map(function (l) { return l.strokes; }) };
+      }
+    },
     curve: {
       label: 'Curve', group: 'line',
       stitches: ['satin', 'bean', 'run'],
@@ -127,6 +167,33 @@
       geom: function (el) { return lineGeom(G.smooth(el.ctrl || [[0, 0], [10, 0]], false, 12), el, false); }
     }
   };
+
+  /* ---------- cross-stitch band (a border inside a Shapes design) ---------- */
+
+  var bandCache = {}, bandKeys = [];
+  function bandData(el) {
+    if (!el.motif) el.motif = root.OpenStitch.motifs.build(el.motifId || 'star');
+    var layout = {
+      cell: Math.max(0.8, +el.cell || 2), repeats: Math.max(1, el.repeats | 0), gap: Math.max(0, el.gap | 0),
+      split: el.split !== false, mirrorAlternate: !!el.mirrorAlternate,
+      cycle: el.cycle && el.cycle.enabled ? el.cycle : { enabled: false, thread: 0, seq: [] }
+    };
+    var frame = { type: el.frameType || 'none', thread: el.frameThread | 0, gap: 1 };
+    var key = JSON.stringify([el.motif, layout, frame]);
+    if (bandCache[key]) return bandCache[key];
+    var r = root.OpenStitch.generator.bandBlocks([], el.motif, layout, frame, { runLength: 2.5, trimOver: 3 });
+    var b = r.blocks.length ? r.bounds : { minX: 0, maxX: 10, minY: 0, maxY: 10 };
+    // frame rows of crosses are part of the grid; take the bounds from the stitches
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    r.blocks.forEach(function (bk) { bk.paths.forEach(function (pp) { pp.forEach(function (p) {
+      if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0]; if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1];
+    }); }); });
+    if (isFinite(minX)) b = { minX: minX, maxX: maxX, minY: minY, maxY: maxY };
+    var out = { blocks: r.blocks, bounds: b };
+    bandCache[key] = out; bandKeys.push(key);
+    if (bandKeys.length > 40) delete bandCache[bandKeys.shift()];
+    return out;
+  }
 
   function lineGeom(pts, el, reverseTaper) {
     var W = el.width;
@@ -153,20 +220,27 @@
   }
 
   // Transforms for each copy of a repeated element.
+  // Transforms for each copy of a repeated element: { f, inv }.
   function instances(el) {
     var R = el.repeat || { type: 'none' }, out = [];
     var n = Math.max(1, Math.min(72, R.count | 0));
+    var id = function (p) { return p; };
     if (R.type === 'radial') {
       for (var i = 0; i < n; i++) out.push(rotAbout(2 * PI * i / n));
     } else if (R.type === 'mirror') {
-      out.push(function (p) { return p; }, function (p) { return [-p[0], p[1]]; });
+      var m = function (p) { return [-p[0], p[1]]; };
+      out.push({ f: id, inv: id }, { f: m, inv: m });
     } else if (R.type === 'linear') {
       for (var j = 0; j < n; j++) out.push(shiftBy(j * (+R.dx || 0), j * (+R.dy || 0)));
-    } else out.push(function (p) { return p; });
+    } else out.push({ f: id, inv: id });
     return out;
   }
-  function rotAbout(a) { return function (p) { return G.rotate(p, a); }; }
-  function shiftBy(dx, dy) { return function (p) { return [p[0] + dx, p[1] + dy]; }; }
+  function rotAbout(a) {
+    return { f: function (p) { return G.rotate(p, a); }, inv: function (p) { return G.rotate(p, -a); } };
+  }
+  function shiftBy(dx, dy) {
+    return { f: function (p) { return [p[0] + dx, p[1] + dy]; }, inv: function (p) { return [p[0] - dx, p[1] - dy]; } };
+  }
 
   function mapPaths(paths, f) { return paths.map(function (pp) { return pp.map(f); }); }
 
@@ -178,28 +252,145 @@
     if (g.spine) out.spine = G.place(g.spine, tf);
     if (g.rings) out.rings = g.rings.map(function (r) { return G.place(r, tf); });
     if (g.centre) out.centre = G.place(g.centre, tf);
+    if (g.letters) out.letters = g.letters.map(function (st) { return st.map(function (pts) { return G.place(pts, tf); }); });
+    if (g.band) {
+      var bb = g.band.bounds, cx = (bb.minX + bb.maxX) / 2, cy = (bb.minY + bb.maxY) / 2;
+      out.bandParts = g.band.blocks.map(function (bk) {
+        return { thread: bk.thread, paths: bk.paths.map(function (pp) { return G.place(pp.map(function (p) { return [p[0] - cx, p[1] - cy]; }), tf); }) };
+      });
+    }
     return out;
   }
 
-  // Stitch paths for one element (before repeats): [{thread, paths}]
-  function stitchElement(el, S) {
-    var g = worldGeom(el), parts = [];
-    var dens = S.density || 0.4, runLen = S.runLength || 2.5, ul = S.underlay !== false;
+  // Does this element sew a solid area that hides what is under it?
+  function coversArea(el) {
+    var g = (KINDS[el.kind] || {}).group;
+    return g !== 'line' && g !== 'text' && g !== 'band' && el.stitch !== 'run';
+  }
+  function isColumnSatin(el) {
+    var g = (KINDS[el.kind] || {}).group;
+    return (el.stitch === 'satin' || el.stitch === 'split') && g !== 'band' && !isAreaFill(el);
+  }
+  function lineBounds(g, inst, el) {
+    var pts = [];
+    if (g.spine) pts = g.spine;
+    if (g.centre) pts = pts.concat(g.centre);
+    if (g.letters) g.letters.forEach(function (st) { st.forEach(function (s) { pts = pts.concat(s); }); });
+    if (!pts.length) return { minX: 0, maxX: 0, minY: 0, maxY: 0 };
+    var b = G.bounds([pts.map(inst.f)]), w = (el.width || 2) + 2;
+    return { minX: b.minX - w, maxX: b.maxX + w, minY: b.minY - w, maxY: b.maxY + w };
+  }
+
+  // Remove stitches that lie well inside shapes sewn on top (1 mm overlap is
+  // kept so no fabric shows at the edge). The thread travels on under the
+  // cover when it can; otherwise the column is split.
+  function hideCovered(paths, cut, runLen) {
+    var OVER = 1;
+    function deep(p) {
+      return cut.some(function (rs) {
+        if (!G.inside(p, rs)) return false;
+        return rs.every(function (r) { return G.distToPolyline(p, r.concat([r[0]])) > OVER; });
+      });
+    }
+    function under(p) { return cut.some(function (rs) { return G.inside(p, rs); }); }
+    function hiddenLine(a, b) {
+      var n = Math.max(1, Math.ceil(G.dist(a, b) / 0.5));
+      for (var k = 1; k < n; k++) if (!under([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n])) return false;
+      return true;
+    }
+    var out = [];
+    paths.forEach(function (p) {
+      if (p.length < 2) { out.push(p); return; }
+      var flags = p.map(deep), runs = [], cur = null;
+      for (var i = 1; i < p.length; i++) {
+        if (flags[i - 1] && flags[i]) { cur = null; continue; }
+        if (!cur) { cur = [p[i - 1]]; runs.push(cur); }
+        cur.push(p[i]);
+      }
+      if (!runs.length) return;
+      var joined = runs[0];
+      for (var r = 1; r < runs.length; r++) {
+        var a = joined[joined.length - 1], b = runs[r][0];
+        if (hiddenLine(a, b)) joined = joined.concat(F.run([a, b], runLen).slice(1, -1), runs[r]);
+        else { out.push(joined); joined = runs[r]; }
+      }
+      out.push(joined);
+    });
+    return out.filter(function (p) { return p.length > 1; });
+  }
+
+  function isAreaFill(el) {
+    var g = (KINDS[el.kind] || {}).group;
+    return el.stitch === 'tatami' || (el.stitch === 'satin' && g === 'area' && el.kind !== 'ring');
+  }
+
+  function reverseSpine(spine, width) {
+    return { spine: spine.slice().reverse(), width: function (t) { return width(1 - t); } };
+  }
+
+  /*
+   * Stitch paths for one element in its own position (before repeats):
+   * [{thread, paths}]. `from` is where the needle is now (or null), used to
+   * pick the nearer end to start from; `cut` lists the rings of shapes sewn
+   * later on top, whose area is left out of fills.
+   */
+  function stitchElement(el, S, g, from, cut) {
+    g = g || worldGeom(el);
+    var parts = [];
+    // per-shape overrides (used by the calibration sheet) win over the settings
+    var dens = +el.density || S.density || 0.4, runLen = S.runLength || 2.5;
+    var comp = el.pullComp != null ? +el.pullComp : (S.pullComp == null ? 0.15 : +S.pullComp);
+    var ul = el.underlayType || (S.underlay === false ? 'none' : (S.underlayType || 'center'));
+    var fillOpts = { spacing: +el.fillSpacing || S.tatamiSpacing, stitchLen: S.tatamiLength, underlay: ul, comp: comp, cut: cut, from: from };
     var fillAngle = (el.angle || 0) + (el.rot || 0);
+    fillOpts.angle = fillAngle;
+    var spine = g.spine, width = g.width;
+    // start a column from whichever end is nearer the needle
+    if (spine && from && G.dist(from, spine[spine.length - 1]) < G.dist(from, spine[0]) && el.kind !== 'ring') {
+      var rv = reverseSpine(spine, width); spine = rv.spine; width = rv.width;
+    }
+    var colOpts = { density: dens, underlay: ul, comp: comp };
     var paths;
-    if (g.group === 'line') {
-      if (el.stitch === 'run') paths = [F.run(g.spine, runLen)];
-      else if (el.stitch === 'bean') paths = [F.bean(g.spine, Math.min(runLen, 2.2))];
-      else paths = F.satinColumn(g.spine, g.width, { density: dens, underlay: ul });
+    if (g.group === 'band') {
+      // cross-stitch band: its own colours come from the motif
+      return g.bandParts.map(function (pt) { return { thread: pt.thread, paths: pt.paths }; });
+    }
+    if (g.group === 'text') {
+      paths = [];
+      var at = from;
+      g.letters.forEach(function (strokes) {
+        // strokes of one letter: nearest first, each from its nearer end
+        var left = strokes.filter(function (st) { return st.length > 1; });
+        while (left.length) {
+          var bi = 0, rev = false, bd = Infinity;
+          left.forEach(function (st, i) {
+            if (!at) { if (bd === Infinity) { bd = 0; bi = i; } return; }
+            var d0 = G.dist(at, st[0]), d1 = G.dist(at, st[st.length - 1]);
+            if (d0 < bd) { bd = d0; bi = i; rev = false; }
+            if (d1 < bd) { bd = d1; bi = i; rev = true; }
+          });
+          var st = left.splice(bi, 1)[0];
+          if (rev) st = st.slice().reverse();
+          if (el.stitch === 'run') paths.push(F.run(st, Math.min(runLen, 2)));
+          else if (el.stitch === 'bean') paths.push(F.bean(st, Math.min(runLen, 1.8)));
+          else paths = paths.concat(F.satinColumn(st, function () { return el.width; }, colOpts));
+          var lp = paths[paths.length - 1];
+          at = lp[lp.length - 1];
+        }
+      });
+    } else if (g.group === 'line') {
+      if (el.stitch === 'run') paths = [F.run(spine, runLen)];
+      else if (el.stitch === 'bean') paths = [F.bean(spine, Math.min(runLen, 2.2))];
+      else paths = F.satinColumn(spine, width, colOpts);
     } else if (g.group === 'spine') {
-      if (el.stitch === 'split') paths = F.splitSatin(g.spine, g.width, { density: dens, underlay: ul });
-      else if (el.stitch === 'satin') paths = F.satinColumn(g.spine, g.width, { density: dens, underlay: ul });
-      else if (el.stitch === 'tatami') paths = F.tatami(g.rings, { angle: fillAngle, spacing: S.tatamiSpacing, stitchLen: S.tatamiLength, underlay: ul });
+      if (el.stitch === 'split') paths = F.splitSatin(spine, width, { density: dens, underlay: ul === 'none' ? false : true, comp: comp });
+      else if (el.stitch === 'satin') paths = F.satinColumn(spine, width, colOpts);
+      else if (el.stitch === 'tatami') paths = F.tatami(g.rings, fillOpts);
       else paths = [];
     } else {
-      if (el.stitch === 'satin' && el.kind === 'ring') paths = F.satinColumn(close(g.centre), function () { return el.width; }, { density: dens, underlay: ul });
-      else if (el.stitch === 'satin') paths = F.satinFill(g.rings, { angle: fillAngle, density: dens, underlay: ul });
-      else if (el.stitch === 'tatami') paths = F.tatami(g.rings, { angle: fillAngle, spacing: S.tatamiSpacing, stitchLen: S.tatamiLength, underlay: ul });
+      if (el.stitch === 'satin' && el.kind === 'ring') paths = F.satinColumn(close(g.centre), function () { return el.width; }, colOpts);
+      else if (el.stitch === 'satin') paths = F.satinFill(g.rings, { angle: fillAngle, density: dens, underlay: ul, comp: comp, cut: cut, from: from });
+      else if (el.stitch === 'tatami') paths = F.tatami(g.rings, fillOpts);
       else paths = [];
     }
     // closed shapes sewn as "run" are outline-only
@@ -212,7 +403,7 @@
         var ring = close(r);
         if (el.outline === 'run') op.push(F.run(ring, runLen));
         else if (el.outline === 'bean') op.push(F.bean(ring, 2));
-        else op = op.concat(F.satinColumn(ring, function () { return +el.outlineWidth || 1.6; }, { density: dens, underlay: false }));
+        else op = op.concat(F.satinColumn(ring, function () { return +el.outlineWidth || 1.6; }, { density: dens, underlay: 'none', comp: comp }));
       });
       parts.push({ thread: el.outlineThread == null ? el.thread : el.outlineThread, paths: op });
     }
@@ -224,7 +415,8 @@
   function defaults() {
     return {
       elements: demo(),
-      density: 0.4, tatamiSpacing: 0.45, tatamiLength: 3.5, underlay: true
+      density: 0.4, tatamiSpacing: 0.45, tatamiLength: 3.5, underlay: true,
+      underlayType: 'center', pullComp: 0.15, cutUnder: true, knockdown: false
     };
   }
 
@@ -247,21 +439,72 @@
     var SH = project.shapes, S = Object.assign({}, project.stitch, SH);
     var blocks = [], hits = [];
     // radial repeats turn around the design origin (0, 0); mirror flips across x = 0
-    SH.elements.forEach(function (el, idx) {
-      var parts = stitchElement(el, S);
-      var g = worldGeom(el);
-      instances(el).forEach(function (f) {
-        parts.forEach(function (pt) {
-          if (pt.paths.length) blocks.push({ thread: pt.thread, paths: mapPaths(pt.paths, f), el: idx });
-        });
-        hits.push({
-          el: idx,
-          rings: g.rings ? g.rings.map(function (r) { return r.map(f); }) : null,
-          line: g.line ? g.spine.map(f) : null,
-          width: g.line ? Math.max(2, (el.width || 2)) : 0
-        });
+    var geoms = SH.elements.map(function (el) { return worldGeom(el); });
+    var insts = SH.elements.map(function (el) { return instances(el); });
+    // world rings of every copy of every element, for "cut under" and hit tests
+    var worldRings = SH.elements.map(function (el, i) {
+      var g = geoms[i];
+      return insts[i].map(function (inst) {
+        return g.rings ? g.rings.map(function (r) { return r.map(inst.f); }) : null;
       });
     });
+    var cutUnder = S.cutUnder !== false;
+    var pos = null;
+
+    SH.elements.forEach(function (el, idx) {
+      var g = geoms[idx];
+      insts[idx].forEach(function (inst, k) {
+        var cut = [];
+        var column = isColumnSatin(el);
+        if (cutUnder && (isAreaFill(el) && g.rings || column)) {
+          var own = worldRings[idx][k] ? G.bounds(worldRings[idx][k]) : lineBounds(g, inst, el);
+          for (var j = idx + 1; j < SH.elements.length; j++) {
+            if (!coversArea(SH.elements[j])) continue;
+            worldRings[j].forEach(function (rs) {
+              if (!rs) return;
+              var cb = G.bounds(rs);
+              if (cb.minX > own.maxX || cb.maxX < own.minX || cb.minY > own.maxY || cb.maxY < own.minY) return;
+              cut.push(rs.map(function (r) { return r.map(inst.inv); }));
+            });
+          }
+        }
+        var parts = stitchElement(el, S, g, pos ? inst.inv(pos) : null, cut);
+        // satin columns under shapes sewn later: leave out the hidden stitches
+        if (column && cut.length) parts.forEach(function (pt) { pt.paths = hideCovered(pt.paths, cut, S.runLength || 2.5); });
+        parts.forEach(function (pt) {
+          var paths = mapPaths(pt.paths, inst.f).filter(function (pp) { return pp.length > 1; });
+          if (!paths.length) return;
+          blocks.push({ thread: pt.thread, paths: paths, el: idx });
+          var lp = paths[paths.length - 1];
+          pos = lp[lp.length - 1];
+        });
+        if (g.letters) {
+          g.letters.forEach(function (strokes) {
+            strokes.forEach(function (st) { hits.push({ el: idx, copy: k > 0, rings: null, line: st.map(inst.f), width: Math.max(2, el.width + 1) }); });
+          });
+        } else {
+          hits.push({
+            el: idx,
+            copy: k > 0,
+            rings: worldRings[idx][k],
+            line: g.line ? g.spine.map(inst.f) : null,
+            width: g.line ? Math.max(2, (el.width || 2)) : 0
+          });
+        }
+      });
+    });
+
+    // knockdown: a sparse layer under the design that flattens pile (towels, fleece)
+    if (S.knockdown && blocks.length) {
+      var kd = [];
+      SH.elements.forEach(function (el, i) {
+        if (!coversArea(el)) return;
+        worldRings[i].forEach(function (rs) {
+          if (rs) kd = kd.concat(F.joinChains(F.scanFill(rs, { angle: 45, spacing: 1.6, stitchLen: 4, extend: 1 }), rs, null));
+        });
+      });
+      if (kd.length) blocks.unshift({ thread: blocks[0].thread, label: 'Knockdown', paths: kd });
+    }
 
     var O = project.outline;
     if (O && O.enabled && blocks.length) {
@@ -273,7 +516,7 @@
       }); }); });
       var mg = Math.max(0, +O.margin || 0);
       var rect = [[b.minX - mg, b.minY - mg], [b.maxX + mg, b.minY - mg], [b.maxX + mg, b.maxY + mg], [b.minX - mg, b.maxY + mg], [b.minX - mg, b.minY - mg]];
-      blocks.unshift({ thread: O.thread, stop: true, label: 'Placement outline', paths: [root.OpenStitch.generator.runPoints(rect, S.runLength || 2.5)] });
+      blocks.unshift({ thread: O.thread, stop: true, label: 'Placement outline', paths: [root.OpenStitch.generator.runPoints(rect, +S.placementRun || S.runLength || 2.5)] });
     }
 
     var cmds = root.OpenStitch.generator.emit(blocks, S);
@@ -307,7 +550,7 @@
 
   root.OpenStitch = root.OpenStitch || {};
   root.OpenStitch.shapes = {
-    KINDS: KINDS, makeElement: makeElement, defaults: defaults, generate: generate,
+    KINDS: KINDS, makeElement: makeElement, defaults: defaults, generate: generate, instances: instances,
     hitTest: hitTest, worldGeom: worldGeom
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
